@@ -36,6 +36,7 @@
 #include "palcfg.h"
 #include "util.h"
 #include "generated.h"
+#include "minimap.h"
 
 #include <unistd.h>
 #include <sys/stat.h>
@@ -544,4 +545,168 @@ FILE *SAF_fopen(const char *path, const char *mode)
     }
     FILE *fp = fdopen(fd, mode);
     return fp;
+}
+
+//
+// 小地图副屏：Java 侧在能开 Presentation 的副屏上放一个 ImageView，这里把 minimap.c 画好的
+// ARGB 位图整幅推过去，并把副屏上的点按取回来。
+//
+static jclass    g_minimapClass = NULL;
+static jmethodID g_midMinimapSize = NULL;
+static jmethodID g_midMinimapOpen = NULL;
+static jmethodID g_midMinimapFrame = NULL;
+static jmethodID g_midMinimapClose = NULL;
+static jmethodID g_midMinimapTaps = NULL;
+
+static jclass
+minimap_class(JNIEnv *env)
+{
+    if (g_minimapClass == NULL)
+    {
+        jclass local = env->FindClass("com/sdlpal/sdlpal/PalActivity");
+        if (local == NULL)
+        {
+            env->ExceptionClear();
+            return NULL;
+        }
+        g_minimapClass = (jclass)env->NewGlobalRef(local);
+        env->DeleteLocalRef(local);
+    }
+    return g_minimapClass;
+}
+
+static jmethodID
+minimap_method(JNIEnv *env, const char *name, const char *sig, jmethodID *pCache)
+{
+    jclass cls = minimap_class(env);
+
+    if (cls == NULL)
+    {
+        return NULL;
+    }
+    if (*pCache == NULL)
+    {
+        *pCache = env->GetStaticMethodID(cls, name, sig);
+        if (*pCache == NULL)
+        {
+            env->ExceptionClear();
+            return NULL;
+        }
+    }
+    return *pCache;
+}
+
+EXTERN_C_LINKAGE
+BOOL
+PAL_MinimapPlatformSize(int *piWidth, int *piHeight)
+{
+    JNIEnv *env = getJNIEnv();
+    jmethodID mid;
+    jintArray arr;
+    jint *p;
+    int w, h;
+
+    if (env == NULL) return FALSE;
+    mid = minimap_method(env, "minimapDisplaySize", "()[I", &g_midMinimapSize);
+    if (mid == NULL) return FALSE;
+
+    arr = (jintArray)env->CallStaticObjectMethod(minimap_class(env), mid);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return FALSE; }
+    if (arr == NULL) return FALSE;
+
+    p = env->GetIntArrayElements(arr, NULL);
+    w = p[0];
+    h = p[1];
+    env->ReleaseIntArrayElements(arr, p, JNI_ABORT);
+    env->DeleteLocalRef(arr);
+
+    if (w <= 0 || h <= 0) return FALSE;
+    *piWidth = w;
+    *piHeight = h;
+    return TRUE;
+}
+
+EXTERN_C_LINKAGE
+BOOL
+PAL_MinimapPlatformOpen(int iWidth, int iHeight, void *pPixels)
+{
+    JNIEnv *env = getJNIEnv();
+    jmethodID mid;
+    jobject buf;
+    jboolean ok;
+
+    if (env == NULL) return FALSE;
+    mid = minimap_method(env, "minimapOpen", "(IILjava/nio/ByteBuffer;)Z", &g_midMinimapOpen);
+    if (mid == NULL) return FALSE;
+
+    buf = env->NewDirectByteBuffer(pPixels, (jlong)iWidth * iHeight * 4);
+    if (buf == NULL) { env->ExceptionClear(); return FALSE; }
+
+    ok = env->CallStaticBooleanMethod(minimap_class(env), mid, iWidth, iHeight, buf);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); ok = JNI_FALSE; }
+    env->DeleteLocalRef(buf);
+
+    return ok == JNI_TRUE;
+}
+
+EXTERN_C_LINKAGE
+VOID
+PAL_MinimapPlatformPresent(VOID)
+{
+    JNIEnv *env = getJNIEnv();
+    jmethodID mid;
+
+    if (env == NULL) return;
+    mid = minimap_method(env, "minimapFrame", "()V", &g_midMinimapFrame);
+    if (mid == NULL) return;
+
+    env->CallStaticVoidMethod(minimap_class(env), mid);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+EXTERN_C_LINKAGE
+VOID
+PAL_MinimapPlatformClose(VOID)
+{
+    JNIEnv *env = getJNIEnv();
+    jmethodID mid;
+
+    if (env == NULL) return;
+    mid = minimap_method(env, "minimapClose", "()V", &g_midMinimapClose);
+    if (mid == NULL) return;
+
+    env->CallStaticVoidMethod(minimap_class(env), mid);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+EXTERN_C_LINKAGE
+int
+PAL_MinimapPlatformPollTaps(int *pXY, int iMaxPairs)
+{
+    JNIEnv *env = getJNIEnv();
+    jmethodID mid;
+    jintArray arr;
+    jint *p;
+    jsize len;
+    int n = 0;
+
+    if (env == NULL) return 0;
+    mid = minimap_method(env, "minimapPollTaps", "()[I", &g_midMinimapTaps);
+    if (mid == NULL) return 0;
+
+    arr = (jintArray)env->CallStaticObjectMethod(minimap_class(env), mid);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return 0; }
+    if (arr == NULL) return 0;
+
+    len = env->GetArrayLength(arr);
+    p = env->GetIntArrayElements(arr, NULL);
+    for (jsize i = 0; i + 1 < len && n < iMaxPairs; i += 2, n++)
+    {
+        pXY[n * 2] = p[i];
+        pXY[n * 2 + 1] = p[i + 1];
+    }
+    env->ReleaseIntArrayElements(arr, p, JNI_ABORT);
+    env->DeleteLocalRef(arr);
+
+    return n;
 }

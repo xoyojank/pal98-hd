@@ -20,6 +20,7 @@
 //
 
 #include "main.h"
+#include "minimap.h"
 #include <math.h>
 #if defined(PAL_OHOS_PAD) && PAL_OHOS_PAD
 #include "ohos_pad.h"
@@ -548,6 +549,12 @@ PAL_KeyboardEventFilter(
             //
             PAL_Shutdown(0);
          }
+      }
+      else if (MINIMAP_Key(lpEvent->key.keysym.sym))
+      {
+         //
+         // 小地图快捷键：N = NPC 点，I = 宝物点，+ / - = 缩放（副屏上有等效的按钮）
+         //
       }
       else if (lpEvent->key.keysym.sym == SDLK_p)
       {
@@ -1846,6 +1853,11 @@ PAL_ProcessEvent(
 
 --*/
 {
+   //
+   // 角色不能走的时候（对话、菜单、战斗、切场景）把副屏上的小地图清掉
+   //
+   MINIMAP_Tick();
+
 #if PAL_HAS_JOYSTICKS
    g_InputState.joystickNeedUpdate = FALSE;
 #endif

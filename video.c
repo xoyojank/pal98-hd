@@ -20,6 +20,7 @@
 //
 #include <float.h>
 #include "main.h"
+#include "minimap.h"
 
 // Screen buffer
 SDL_Surface              *gpScreen           = NULL;
@@ -1118,6 +1119,8 @@ VIDEO_UpdateScreen(
 
    extern BOOL g_fInterpActive, g_fInterpInternal;
    if (!g_fInterpInternal) g_fInterpActive = FALSE;   // 别处画了东西上屏（对话框、菜单、战斗……）：停止地图插帧
+
+   MINIMAP_Tick();   // 同理：不是走路时的画面，副屏上的小地图要清掉
 
    lpRect = VIDEO_OriginRect(gpScreen, lpRect, &originRect);   // 安全区坐标 -> 画布坐标
 

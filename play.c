@@ -20,6 +20,7 @@
 //
 
 #include "main.h"
+#include "minimap.h"
 
 VOID
 PAL_GameUpdate(
@@ -1256,6 +1257,11 @@ PAL_StartFrame(
    // Update the scene
    //
    PAL_ShowScene();
+
+   //
+   // 小地图（副屏）：有自己的节流，没有副屏时什么都不做
+   //
+   MINIMAP_Frame();
 
    if (g_InputState.dwKeyPress & kKeyMenu)
    {

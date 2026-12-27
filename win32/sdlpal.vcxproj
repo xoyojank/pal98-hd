@@ -496,6 +496,7 @@
     <ClCompile Include="..\magicmenu.c" />
     <ClCompile Include="..\main.c" />
     <ClCompile Include="..\map.c" />
+    <ClCompile Include="..\minimap.c" />
     <ClCompile Include="..\midi.c" />
     <ClCompile Include="..\midi_timidity.c" />
     <ClCompile Include="..\midi_tsf.c" />

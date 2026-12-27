@@ -120,6 +120,9 @@
     <ClCompile Include="..\map.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\minimap.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\midi.c">
       <Filter>Source Files</Filter>
     </ClCompile>
