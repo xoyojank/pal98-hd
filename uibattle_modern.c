@@ -767,14 +767,78 @@ PAL_ModernDialogDraw(
 		VIDEO_HDUI_Text(g_Dlg.szTitle, tx + 18, tyy + 7, 26, 0xF2E8D2FFu, FALSE, 0);
 	}
 
-	for (i = 0; i < DLG_LINES; i++)
+	//
+	// 正文按实际像素宽度重排：游戏数据里的分行是给原版窄框排的，高清框宽得多，照原样一行行画
+	// 右边会空掉一半。先挑一个排得进 DLG_LINES 行的字号，再逐字累加宽度、超了就换行。
+	//
 	{
-		int x = tx + 8, y = DLG_Y + 32 + i * 40;
-		for (j = 0; g_Dlg.rgLine[i][j]; j++)
+		static const int rgSize[] = { 31, 27, 24, 21 };
+		int iPick, iSize, iStep, iMaxW, x, y, iLine, nLines, w;
+
+		iMaxW = (DLG_X + DLG_W - 24) - (tx + 8);
+		if (fRight && fFace)
 		{
-			WCHAR c[2] = { g_Dlg.rgLine[i][j], 0 };
-			VIDEO_HDUI_Text(c, x, y, 31, PAL_ModernInk(g_Dlg.rgColor[i][j]), FALSE, 0);
-			x += VIDEO_HDUI_TextWidth(c, 31);
+			iMaxW = (DLG_X + DLG_W - 270) - (tx + 8);      // 头像在右边：让出来
+		}
+		if (iMaxW < 64) iMaxW = 64;
+
+		for (iPick = 0; iPick < (int)(sizeof(rgSize) / sizeof(rgSize[0])); iPick++)
+		{
+			nLines = 1;
+			w = 0;
+			for (i = 0; i < DLG_LINES; i++)
+			{
+				for (j = 0; g_Dlg.rgLine[i][j]; j++)
+				{
+					WCHAR c[2] = { g_Dlg.rgLine[i][j], 0 };
+					int   cw = VIDEO_HDUI_TextWidth(c, rgSize[iPick]);
+
+					if (w > 0 && w + cw > iMaxW)
+					{
+						nLines++;
+						w = 0;
+					}
+					w += cw;
+				}
+			}
+			if (nLines <= DLG_LINES)
+			{
+				break;
+			}
+		}
+		if (iPick >= (int)(sizeof(rgSize) / sizeof(rgSize[0])))
+		{
+			iPick = (int)(sizeof(rgSize) / sizeof(rgSize[0])) - 1;
+		}
+
+		iSize = rgSize[iPick];
+		iStep = iSize * 40 / 31;
+		if (iStep < 24) iStep = 24;
+
+		x = tx + 8;
+		y = DLG_Y + 32;
+		iLine = 0;
+		for (i = 0; i < DLG_LINES && iLine < DLG_LINES; i++)
+		{
+			for (j = 0; g_Dlg.rgLine[i][j] && iLine < DLG_LINES; j++)
+			{
+				WCHAR c[2] = { g_Dlg.rgLine[i][j], 0 };
+				int   cw = VIDEO_HDUI_TextWidth(c, iSize);
+
+				if (x > tx + 8 && x + cw > tx + 8 + iMaxW)
+				{
+					iLine++;
+					x = tx + 8;
+					y += iStep;
+					if (iLine >= DLG_LINES)
+					{
+						break;
+					}
+				}
+
+				VIDEO_HDUI_Text(c, x, y, iSize, PAL_ModernInk(g_Dlg.rgColor[i][j]), FALSE, 0);
+				x += cw;
+			}
 		}
 	}
 
