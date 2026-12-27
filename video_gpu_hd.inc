@@ -2407,6 +2407,22 @@ VIDEO_HDUI_Begin(
    gHDUI.fUsed = TRUE;
 }
 
+VOID
+VIDEO_HDUI_Clear(
+   VOID
+)
+/*++
+  立刻把界面层收起来：清空画布并且不再叠（战斗里打开全屏状态界面时，状态卡不能盖在上面）。
+  下一次 VIDEO_HDUI_Begin() 照常重画。
+--*/
+{
+   if (gHDUI.pSurf != NULL)
+   {
+      SDL_FillSurfaceRect(gHDUI.pSurf, NULL, 0);
+   }
+   gHDUI.fUsed = FALSE;
+}
+
 static void
 VIDEO_HDUI_Blend(
    int    x,

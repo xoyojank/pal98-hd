@@ -1396,6 +1396,11 @@ PAL_PlayerStatus(
    int              i, j;
    WORD             w;
 
+   //
+   // 战斗里打开状态界面：先把高清界面层收起来，别让上一帧的状态卡盖在状态界面上
+   //
+   VIDEO_HDUI_Clear();
+
    PAL_MKFDecompressChunk(bufBackground, 320 * 200, STATUS_BACKGROUND_FBPNUM, gpGlobals->f.fpFBP);
    iCurrent = 0;
    PAL_TouchTargetsClear();

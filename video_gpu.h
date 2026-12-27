@@ -306,6 +306,7 @@ VOID VIDEO_HD_SkillImpact(int iMagic);
 VOID VIDEO_HD_SkillEnd(VOID);
 BOOL VIDEO_HDUI_Available(VOID);
 VOID VIDEO_HDUI_Begin(VOID);
+VOID VIDEO_HDUI_Clear(VOID);
 VOID VIDEO_HDUI_Rect(int x, int y, int w, int h, Uint32 rgba0, Uint32 rgba1, BOOL bVertical, int radius);
 VOID VIDEO_HDUI_Frame(int x, int y, int w, int h, Uint32 rgba, int radius, int thickness);
 BOOL VIDEO_HDUI_ImageRLE(LPCBITMAPRLE lpBitmapRLE, int x, int y, int w, int h);
@@ -386,6 +387,7 @@ PAL_C_LINKAGE_END
 #define VIDEO_HD_SkillEnd()                   ((void)0)
 #define VIDEO_HDUI_Available()                FALSE
 #define VIDEO_HDUI_Begin()                    ((void)0)
+#define VIDEO_HDUI_Clear()                    ((void)0)
 #define VIDEO_HDUI_Rect(x, y, w, h, a, b, v, r) ((void)0)
 #define VIDEO_HDUI_Frame(x, y, w, h, c, r, t) ((void)0)
 #define VIDEO_HDUI_ImageRLE(p, x, y, w, h)    FALSE

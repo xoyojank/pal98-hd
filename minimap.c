@@ -107,6 +107,12 @@ static WORD      s_wShopItem;
 static Uint64    s_qwShopNext;
 
 //
+// 战斗：副屏显示全队的 buff / debuff（见 MM_RenderBattle）
+//
+static BOOL      s_fBattleDrawn;
+static Uint64    s_qwBattleNext;
+
+//
 // 平台侧：副屏
 //
 #if defined(__ANDROID__)
@@ -1927,6 +1933,664 @@ MM_RenderShop(
    }
 }
 
+//
+// 战斗：副屏显示全队当前的 buff / debuff（状态、毒、防御、阵亡），不显示体力 / 真气
+//
+typedef struct
+{
+   int      iStatus;
+   LPCWSTR  pszName;
+   BOOL     fBuff;      // TRUE = 增益，FALSE = 减益
+} MM_STATUS_NAME;
+
+static const MM_STATUS_NAME s_rgStatusName[] =
+{
+   { kStatusConfused,   L"混乱", FALSE },
+#ifdef PAL_CLASSIC
+   { kStatusParalyzed,  L"麻痹", FALSE },
+#else
+   { kStatusSlow,       L"迟缓", FALSE },
+#endif
+   { kStatusSleep,      L"昏睡", FALSE },
+   { kStatusSilence,    L"封魔", FALSE },
+   { kStatusBravery,    L"勇猛", TRUE  },
+   { kStatusProtect,    L"保护", TRUE  },
+   { kStatusHaste,      L"加速", TRUE  },
+   { kStatusDualAttack, L"连击", TRUE  },
+   { kStatusPuppet,     L"傀儡", FALSE },
+};
+
+//
+// 状态标签：淡色底 + 细边 + 文字。返回标签宽度。
+//
+static int
+MM_DrawTag(
+   LPCWSTR        pszText,
+   int            x,
+   int            y,
+   int            iScale,
+   Uint32         rgbaFill,
+   Uint32         rgbaEdge,
+   Uint32         rgbaText
+)
+{
+   int iPad = iScale * 3;
+   int w = MM_TextWidthW(pszText, iScale) + iPad * 2;
+   int h = 16 * iScale + iPad * 2;
+
+   MM_FillRect(x, y, w, h, rgbaFill);
+   MM_FrameRect(x, y, w, h, (iScale > 2) ? 2 : 1, rgbaEdge);
+   MM_DrawTextW(pszText, x + iPad, y + iPad, iScale, rgbaText, 0);
+
+   return w;
+}
+
+//
+// 行动顺序：谁先动。
+//   · 执行阶段：直接读游戏排好的 g_Battle.ActionQueue——已经动过的灰掉，正在动的高亮；
+//   · 选指令阶段：队列还没排，按身法估一个顺序（算法和 fight.c 里排队的一样：敌人
+//     (等级 + 6) * 3 + 身法；我方 PAL_GetPlayerDexterity，加速时 ×3）。
+// 修订版战斗（!PAL_CLASSIC）没有 ActionQueue，按蓄满时间 flTimeMeter 排。
+//
+#define MM_ORDER_MAX 16
+
+typedef struct
+{
+   BOOL  fEnemy;
+   WORD  wIndex;
+   BOOL  fSecond;     // 第二次行动
+   BOOL  fDone;       // 已经动过
+   BOOL  fNow;        // 正在动
+} MM_ORDER_ITEM;
+
+static int
+MM_BuildOrder(
+   MM_ORDER_ITEM *rg,
+   int            iMax
+)
+{
+   int i, j, n = 0;
+
+#ifdef PAL_CLASSIC
+   if (g_Battle.Phase == kBattlePhasePerformAction)
+   {
+      for (i = 0; i < MAX_ACTIONQUEUE_ITEMS && n < iMax; i++)
+      {
+         if (g_Battle.ActionQueue[i].wDexterity == 0xFFFF ||
+            g_Battle.ActionQueue[i].wIndex == 0xFFFF)
+         {
+            continue;
+         }
+
+         rg[n].fEnemy = g_Battle.ActionQueue[i].fIsEnemy;
+         rg[n].wIndex = g_Battle.ActionQueue[i].wIndex;
+         rg[n].fSecond = g_Battle.ActionQueue[i].fIsSecond;
+         rg[n].fDone = (i < g_Battle.iCurAction);
+         rg[n].fNow = (i == g_Battle.iCurAction);
+         n++;
+      }
+
+      return n;
+   }
+#endif
+
+   //
+   // 队列还没排：按身法估一个顺序
+   //
+   {
+      SHORT rgDex[MM_ORDER_MAX];
+
+      for (i = 0; i <= g_Battle.wMaxEnemyIndex && n < iMax; i++)
+      {
+         if (g_Battle.rgEnemy[i].wObjectID == 0)
+         {
+            continue;
+         }
+
+         rg[n].fEnemy = TRUE;
+         rg[n].wIndex = (WORD)i;
+         rg[n].fSecond = FALSE;
+         rg[n].fDone = FALSE;
+         rg[n].fNow = FALSE;
+#ifdef PAL_CLASSIC
+         rgDex[n] = (SHORT)((g_Battle.rgEnemy[i].e.wLevel + 6) * 3 +
+            (SHORT)g_Battle.rgEnemy[i].e.wDexterity);
+#else
+         rgDex[n] = (SHORT)g_Battle.rgEnemy[i].flTimeMeter;
+#endif
+         n++;
+      }
+
+      for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex && n < iMax; i++)
+      {
+         WORD wRole = gpGlobals->rgParty[i].wPlayerRole;
+
+         rg[n].fEnemy = FALSE;
+         rg[n].wIndex = (WORD)i;
+         rg[n].fSecond = FALSE;
+         rg[n].fDone = FALSE;
+         rg[n].fNow = FALSE;
+#ifdef PAL_CLASSIC
+         {
+            WORD wDex = PAL_GetPlayerDexterity(wRole);
+
+            if (gpGlobals->rgPlayerStatus[wRole][kStatusHaste] != 0)
+            {
+               wDex *= 3;
+            }
+            if (wDex > 999) wDex = 999;
+
+            rgDex[n] = (SHORT)wDex;
+         }
+#else
+         rgDex[n] = (SHORT)g_Battle.rgPlayer[i].flTimeMeter;
+#endif
+         n++;
+      }
+
+      //
+      // 身法大的先动
+      //
+      for (i = 0; i < n; i++)
+      {
+         for (j = i + 1; j < n; j++)
+         {
+            if (rgDex[j] > rgDex[i])
+            {
+               SHORT         tDex = rgDex[i];
+               MM_ORDER_ITEM tItem = rg[i];
+
+               rgDex[i] = rgDex[j];
+               rgDex[j] = tDex;
+               rg[i] = rg[j];
+               rg[j] = tItem;
+            }
+         }
+      }
+   }
+
+   return n;
+}
+
+//
+// 行动顺序条：返回占用的高度
+//
+static int
+MM_DrawOrderBar(
+   int      x,
+   int      y,
+   int      w,
+   int      iScale,
+   Uint32   rgbaHead,
+   Uint32   rgbaAllyFill,  Uint32 rgbaAllyEdge,  Uint32 rgbaAllyText,
+   Uint32   rgbaEnemyFill, Uint32 rgbaEnemyEdge, Uint32 rgbaEnemyText,
+   Uint32   rgbaDoneFill,  Uint32 rgbaDoneEdge,  Uint32 rgbaDoneText,
+   Uint32   rgbaNowEdge
+)
+{
+   MM_ORDER_ITEM rg[MM_ORDER_MAX];
+   WCHAR         szName[64], szCut[64];
+   int           n = MM_BuildOrder(rg, MM_ORDER_MAX);
+   int           iPad = iScale * 3;
+   int           iItemH = 16 * iScale + iPad * 2;
+   int           iTitleH = 16 * iScale + iScale * 2;
+   int           iGap = iScale * 2;
+   int           iMinW = 16 * iScale * 2 + iPad * 2;
+   int           iItemW, iCurX = x, i, nFit;
+   BOOL          fQueue = FALSE;
+
+#ifdef PAL_CLASSIC
+   fQueue = (g_Battle.Phase == kBattlePhasePerformAction);
+#endif
+
+   MM_DrawTextW(fQueue ? L"行动顺序" : L"行动顺序（按身法预估）", x, y, iScale, rgbaHead, 0);
+
+   if (n <= 0)
+   {
+      return iTitleH;
+   }
+
+   //
+   // 条目等分整行；放不下就只画前几个
+   //
+   iItemW = (w - iGap * (n - 1)) / n;
+
+   if (iItemW < iMinW)
+   {
+      iItemW = iMinW;
+      nFit = (w + iGap) / (iItemW + iGap);
+      if (nFit < 1) nFit = 1;
+      if (nFit < n) n = nFit;
+   }
+
+   y += iTitleH + iScale;
+
+   for (i = 0; i < n; i++)
+   {
+      LPCWSTR pszName;
+      int     iTextW, iMaxTextW, k, wAcc, wEll;
+
+      if (rg[i].fEnemy)
+      {
+         if (rg[i].wIndex > g_Battle.wMaxEnemyIndex)
+         {
+            continue;
+         }
+         pszName = PAL_GetWord(g_Battle.rgEnemy[rg[i].wIndex].wObjectID);
+      }
+      else
+      {
+         if (rg[i].wIndex > gpGlobals->wMaxPartyMemberIndex)
+         {
+            continue;
+         }
+         pszName = PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[gpGlobals->rgParty[rg[i].wIndex].wPlayerRole]);
+      }
+
+      if (rg[i].fSecond)
+      {
+         PAL_swprintf(szName, sizeof(szName) / sizeof(WCHAR), L"%ls·2", pszName);
+         pszName = szName;
+      }
+
+      //
+      // 名字放不下就截断加省略号
+      //
+      iMaxTextW = iItemW - iPad * 2;
+      iTextW = MM_TextWidthW(pszName, iScale);
+
+      if (iTextW > iMaxTextW)
+      {
+         wEll = MM_TextWidthW(L"..", iScale);
+         wAcc = 0;
+         k = 0;
+
+         while (pszName[k] != L'\0' && k < (int)(sizeof(szCut) / sizeof(WCHAR)) - 3)
+         {
+            int a = MM_GlyphAdvance(pszName[k], iScale);
+
+            if (wAcc + a + wEll > iMaxTextW)
+            {
+               break;
+            }
+
+            szCut[k] = pszName[k];
+            wAcc += a;
+            k++;
+         }
+
+         szCut[k] = L'.';
+         szCut[k + 1] = L'.';
+         szCut[k + 2] = L'\0';
+         pszName = szCut;
+         iTextW = MM_TextWidthW(pszName, iScale);
+      }
+
+      MM_FillRect(iCurX, y, iItemW, iItemH,
+         rg[i].fDone ? rgbaDoneFill : (rg[i].fEnemy ? rgbaEnemyFill : rgbaAllyFill));
+      MM_FrameRect(iCurX, y, iItemW, iItemH,
+         rg[i].fNow ? ((iScale > 2) ? iScale : 2) : ((iScale > 2) ? 2 : 1),
+         rg[i].fNow ? rgbaNowEdge : (rg[i].fDone ? rgbaDoneEdge : (rg[i].fEnemy ? rgbaEnemyEdge : rgbaAllyEdge)));
+      MM_DrawTextW(pszName, iCurX + (iItemW - iTextW) / 2, y + iPad, iScale,
+         rg[i].fDone ? rgbaDoneText : (rg[i].fEnemy ? rgbaEnemyText : rgbaAllyText), 0);
+
+      iCurX += iItemW + iGap;
+   }
+
+   return iTitleH + iScale + iItemH;
+}
+
+static VOID
+MM_RenderBattle(
+   VOID
+)
+{
+   const int W = g_mm.iOutW, H = g_mm.iOutH;
+   int       iRef = (W < H) ? W : H;
+   int       iMargin = iRef / 20, iBorder = 0;
+   int       iScaleName, iScaleTag, iScaleOrder, iTagH, iLineH, iFace, iCardH, iParty, nPlayers, i;
+   int       iOrderH, iTop;
+   BOOL      fParchment = FALSE;
+   Uint32    rgbaText, rgbaTextShadow, rgbaHead, rgbaDim;
+   Uint32    rgbaBuffFill, rgbaBuffEdge, rgbaBuffText;
+   Uint32    rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText;
+   Uint32    rgbaGuardFill, rgbaGuardEdge, rgbaGuardText;
+   Uint32    rgbaDeadFill, rgbaDeadEdge, rgbaDeadText;
+   Uint32    rgbaPaper;
+   SDL_Color *pPal;
+
+   if (iMargin < 4)
+   {
+      iMargin = 4;
+   }
+
+   for (i = 0; i < W * H; i++)
+   {
+      g_mm.pOut[i] = MM_COLOR(0x0D, 0x0B, 0x08);
+   }
+
+   s_clipX0 = 0;
+   s_clipY0 = 0;
+   s_clipX1 = W;
+   s_clipY1 = H;
+
+   if (gpGlobals == NULL || gpGlobals->g.rgObject == NULL)
+   {
+      return;
+   }
+
+   //
+   // 底：跟商店页一样用主屏那张羊皮纸面板，纸纹疏密和色调都对齐主屏
+   //
+   if (VIDEO_HD_PanelSource() != NULL)
+   {
+      MM_DrawPanel9(iRef / 14, 1.6);
+      MM_TintAll(MM_COLOR(0xFF, 0xEA, 0xD2), 8, 0, -7);
+      fParchment = TRUE;
+      iBorder = iRef / 14;
+   }
+
+   if (!fParchment)
+   {
+      int iScaleBox = iRef / 270;
+
+      if (iScaleBox < 2) iScaleBox = 2;
+      if (iScaleBox > 8) iScaleBox = 8;
+
+      iBorder = MM_DrawBox(0, 0, W, H, 1, iScaleBox);
+      if (iBorder > 0)
+      {
+         fParchment = TRUE;
+      }
+   }
+
+   if (iBorder > 0)
+   {
+      iMargin = iBorder + iRef / 60;
+   }
+
+   if (fParchment)
+   {
+      rgbaPaper = MM_COLOR(0xF6, 0xCE, 0x91);
+      rgbaText = MM_COLOR(0x2A, 0x20, 0x17);
+      rgbaTextShadow = 0;
+      rgbaHead = MM_COLOR(0x78, 0x50, 0x28);
+      rgbaDim = MM_COLOR(0x82, 0x78, 0x69);
+      rgbaBuffFill = MM_COLOR(0xD8, 0xE6, 0xBE);
+      rgbaBuffEdge = MM_COLOR(0x4E, 0x8A, 0x3A);
+      rgbaBuffText = MM_COLOR(0x1E, 0x5A, 0x1E);
+      rgbaDebuffFill = MM_COLOR(0xF2, 0xD4, 0xC8);
+      rgbaDebuffEdge = MM_COLOR(0xA8, 0x3A, 0x2A);
+      rgbaDebuffText = MM_COLOR(0x8A, 0x20, 0x16);
+      rgbaGuardFill = MM_COLOR(0xCC, 0xDC, 0xEE);
+      rgbaGuardEdge = MM_COLOR(0x3A, 0x6A, 0xA8);
+      rgbaGuardText = MM_COLOR(0x1E, 0x44, 0x7A);
+      rgbaDeadFill = MM_COLOR(0xD8, 0xD0, 0xC4);
+      rgbaDeadEdge = MM_COLOR(0x7A, 0x70, 0x64);
+      rgbaDeadText = MM_COLOR(0x4A, 0x44, 0x3C);
+   }
+   else
+   {
+      rgbaPaper = MM_COLOR(0x18, 0x14, 0x10);
+      rgbaText = MM_COLOR(0xE8, 0xD8, 0xB0);
+      rgbaTextShadow = MM_COLOR(0x20, 0x18, 0x0C);
+      rgbaHead = MM_COLOR(0xC8, 0xA8, 0x6A);
+      rgbaDim = MM_COLOR(0x8A, 0x80, 0x6C);
+      rgbaBuffFill = MM_COLOR(0x18, 0x30, 0x18);
+      rgbaBuffEdge = MM_COLOR(0x4E, 0x8A, 0x3A);
+      rgbaBuffText = MM_COLOR(0x8F, 0xE0, 0x8F);
+      rgbaDebuffFill = MM_COLOR(0x38, 0x18, 0x14);
+      rgbaDebuffEdge = MM_COLOR(0xA8, 0x3A, 0x2A);
+      rgbaDebuffText = MM_COLOR(0xF0, 0x8A, 0x7A);
+      rgbaGuardFill = MM_COLOR(0x14, 0x22, 0x38);
+      rgbaGuardEdge = MM_COLOR(0x3A, 0x6A, 0xA8);
+      rgbaGuardText = MM_COLOR(0x8A, 0xC0, 0xF0);
+      rgbaDeadFill = MM_COLOR(0x28, 0x26, 0x22);
+      rgbaDeadEdge = MM_COLOR(0x6A, 0x64, 0x5A);
+      rgbaDeadText = MM_COLOR(0xB0, 0xA8, 0x98);
+   }
+
+   iScaleName = iRef / 230;
+   if (iScaleName < 1) iScaleName = 1;
+   if (iScaleName > 6) iScaleName = 6;
+
+   iScaleTag = iRef / 300;
+   if (iScaleTag < 1) iScaleTag = 1;
+   if (iScaleTag > 5) iScaleTag = 5;
+
+   iScaleOrder = iRef / 340;
+   if (iScaleOrder < 1) iScaleOrder = 1;
+   if (iScaleOrder > 5) iScaleOrder = 5;
+
+   iTagH = 16 * iScaleTag + iScaleTag * 6;
+   iLineH = iTagH + iScaleTag * 3;
+
+   nPlayers = gpGlobals->wMaxPartyMemberIndex + 1;
+   if (nPlayers < 1) nPlayers = 1;
+   if (nPlayers > MAX_PLAYERS_IN_PARTY) nPlayers = MAX_PLAYERS_IN_PARTY;
+
+   //
+   // 顶部：行动顺序条（我方绿、敌方红、已经动过的灰、正在动的高亮）
+   //
+   iOrderH = MM_DrawOrderBar(iMargin, iMargin, W - iMargin * 2, iScaleOrder, rgbaHead,
+      rgbaBuffFill, rgbaBuffEdge, rgbaBuffText,
+      rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText,
+      rgbaDeadFill, rgbaDeadEdge, rgbaDeadText,
+      fParchment ? MM_COLOR(0xE8, 0xA0, 0x20) : MM_COLOR(0xF0, 0xC0, 0x40));
+
+   iTop = iMargin + iOrderH + iScaleTag * 8;
+
+   iCardH = (H - iMargin - iTop) / nPlayers;
+   iFace = iCardH * 3 / 5;
+   if (iFace > W / 5) iFace = W / 5;
+   if (iFace < 16) iFace = 16;
+
+   pPal = VIDEO_GetPalette();
+
+   for (iParty = 0; iParty < nPlayers; iParty++)
+   {
+      WORD wRole = gpGlobals->rgParty[iParty].wPlayerRole;
+      BOOL fDead = (gpGlobals->g.PlayerRoles.rgwHP[wRole] == 0);
+      int  y = iTop + iParty * iCardH;
+      int  tx = iMargin + iFace + iRef / 40;
+      int  iMaxX = W - iMargin;
+      int  iTagX = tx, iTagY = y + 16 * iScaleName + iScaleName * 6;
+      int  iTagBottom = y + iCardH - iScaleTag * 4;
+      int  nTags = 0;
+
+      //
+      // 头像：跟主屏状态卡同一张（界面精灵里的头像帧），美术包里有高清图就用高清图
+      //
+      MM_FillRect(iMargin, y, iFace, iFace, MM_COLOR(0x1A, 0x14, 0x0E));
+
+      {
+         LPCBITMAPRLE pFace = PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_PLAYERFACE_FIRST + wRole);
+
+         if (pFace != NULL)
+         {
+            SDL_Surface *pHD = VIDEO_HD_PictureForRLE(pFace);
+            const BYTE  *p = (const BYTE *)pFace;
+            int          iW, iH;
+
+            if (p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00)
+            {
+               p += 4;
+            }
+            iW = p[0] | (p[1] << 8);
+            iH = p[2] | (p[3] << 8);
+
+            if (pHD != NULL)
+            {
+               MM_DrawSurface(pHD, iMargin, y, iFace, iFace);
+            }
+            else if (iW > 0 && iH > 0 && iW <= 512 && iH <= 512)
+            {
+               int iScale = iFace / ((iW > iH) ? iW : iH);
+
+               if (iScale < 1) iScale = 1;
+               MM_DrawRLE((const BYTE *)pFace, iMargin + (iFace - iW * iScale) / 2,
+                  y + (iFace - iH * iScale) / 2, iScale);
+            }
+         }
+      }
+
+      MM_FrameRect(iMargin, y, iFace, iFace, (iScaleTag > 2) ? 2 : 1, rgbaHead);
+
+      //
+      // 名字
+      //
+      MM_DrawTextW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[wRole]), tx, y, iScaleName,
+         fDead ? rgbaDim : rgbaText, rgbaTextShadow);
+
+      //
+      // 阵亡
+      //
+      if (fDead)
+      {
+         int w = MM_TextWidthW(L"阵亡", iScaleTag) + iScaleTag * 6;
+
+         if (iTagX + w > iMaxX)
+         {
+            iTagX = tx;
+            iTagY += iLineH;
+         }
+
+         if (iTagY + iTagH <= iTagBottom)
+         {
+            MM_DrawTag(L"阵亡", iTagX, iTagY, iScaleTag, rgbaDeadFill, rgbaDeadEdge, rgbaDeadText);
+            iTagX += w + iScaleTag * 3;
+            nTags++;
+         }
+      }
+
+      //
+      // 状态（增益 / 减益）：带上剩余回合数；超过 999 的是永久状态，不带数字
+      //
+      for (i = 0; i < (int)(sizeof(s_rgStatusName) / sizeof(s_rgStatusName[0])); i++)
+      {
+         WORD  wLeft = gpGlobals->rgPlayerStatus[wRole][s_rgStatusName[i].iStatus];
+         WCHAR szTag[32];
+         int   w;
+
+         if (wLeft == 0)
+         {
+            continue;
+         }
+
+         if (wLeft > 999)
+         {
+            PAL_swprintf(szTag, sizeof(szTag) / sizeof(WCHAR), L"%ls", s_rgStatusName[i].pszName);
+         }
+         else
+         {
+            PAL_swprintf(szTag, sizeof(szTag) / sizeof(WCHAR), L"%ls %d回合", s_rgStatusName[i].pszName, wLeft);
+         }
+
+         w = MM_TextWidthW(szTag, iScaleTag) + iScaleTag * 6;
+
+         if (iTagX + w > iMaxX)
+         {
+            iTagX = tx;
+            iTagY += iLineH;
+         }
+
+         if (iTagY + iTagH > iTagBottom)
+         {
+            break;      // 这张卡放不下了
+         }
+
+         if (s_rgStatusName[i].fBuff)
+         {
+            MM_DrawTag(szTag, iTagX, iTagY, iScaleTag, rgbaBuffFill, rgbaBuffEdge, rgbaBuffText);
+         }
+         else
+         {
+            MM_DrawTag(szTag, iTagX, iTagY, iScaleTag, rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText);
+         }
+
+         iTagX += w + iScaleTag * 3;
+         nTags++;
+      }
+
+      //
+      // 毒：用原版的词条和它的颜色（调色板 wColor + 10 号色）
+      //
+      for (i = 0; i < MAX_POISONS; i++)
+      {
+         WORD  wPoison = gpGlobals->rgPoisonStatus[i][iParty].wPoisonID;
+         LPCWSTR pszName;
+         Uint32 rgbaPoison, rgbaPoisonFill;
+         int    w, idx;
+
+         if (wPoison == 0 || wPoison >= MAX_OBJECTS ||
+            gpGlobals->g.rgObject[wPoison].poison.wPoisonLevel > 3)
+         {
+            continue;
+         }
+
+         pszName = PAL_GetWord(wPoison);
+         idx = gpGlobals->g.rgObject[wPoison].poison.wColor + 10;
+
+         if (pPal != NULL && idx >= 0 && idx < 256)
+         {
+            int r = pPal[idx].r, g = pPal[idx].g, b = pPal[idx].b;
+            int pr = (rgbaPaper >> 16) & 0xFF, pg = (rgbaPaper >> 8) & 0xFF, pb = rgbaPaper & 0xFF;
+
+            rgbaPoison = MM_COLOR(r, g, b);
+            rgbaPoisonFill = MM_COLOR((r + pr * 3) / 4, (g + pg * 3) / 4, (b + pb * 3) / 4);
+         }
+         else
+         {
+            rgbaPoison = rgbaDebuffText;
+            rgbaPoisonFill = rgbaDebuffFill;
+         }
+
+         w = MM_TextWidthW(pszName, iScaleTag) + iScaleTag * 6;
+
+         if (iTagX + w > iMaxX)
+         {
+            iTagX = tx;
+            iTagY += iLineH;
+         }
+
+         if (iTagY + iTagH > iTagBottom)
+         {
+            break;
+         }
+
+         MM_DrawTag(pszName, iTagX, iTagY, iScaleTag, rgbaPoisonFill, rgbaPoison, rgbaPoison);
+         iTagX += w + iScaleTag * 3;
+         nTags++;
+      }
+
+      //
+      // 防御中（本回合选了防御）
+      //
+      if (iParty < MAX_PLAYERS_IN_PARTY && g_Battle.rgPlayer[iParty].fDefending)
+      {
+         int w = MM_TextWidthW(L"防御", iScaleTag) + iScaleTag * 6;
+
+         if (iTagX + w > iMaxX)
+         {
+            iTagX = tx;
+            iTagY += iLineH;
+         }
+
+         if (iTagY + iTagH <= iTagBottom)
+         {
+            MM_DrawTag(L"防御", iTagX, iTagY, iScaleTag, rgbaGuardFill, rgbaGuardEdge, rgbaGuardText);
+            iTagX += w + iScaleTag * 3;
+            nTags++;
+         }
+      }
+
+      if (nTags == 0)
+      {
+         MM_DrawTextW(L"状态正常", tx, iTagY + iScaleTag * 3, iScaleTag, rgbaDim, rgbaTextShadow);
+      }
+   }
+}
+
 static VOID
 MM_Render(
    VOID
@@ -2414,6 +3078,34 @@ MINIMAP_Tick(
       s_fBlank = FALSE;
       return;
    }
+
+   //
+   // 战斗：副屏显示全队当前的 buff / debuff（状态、毒、防御、阵亡），不显示体力 / 真气
+   //
+   if (gpGlobals != NULL && gpGlobals->fInBattle)
+   {
+      Uint64 qwNow = SDL_GetTicks();
+      int    rgXY[16];
+
+      while (MM_PlatPollTaps(rgXY, 8) > 0)
+      {
+         // 战斗页不响应点按，攒着的丢掉
+      }
+
+      if (!s_fBattleDrawn || qwNow >= s_qwBattleNext)
+      {
+         MM_RenderBattle();
+         MM_PlatPresent();
+         s_fBattleDrawn = TRUE;
+         s_qwBattleNext = qwNow + 200;      // 状态、毒每回合都在变，隔一阵重画
+      }
+
+      s_fShown = FALSE;
+      s_fBlank = FALSE;
+      return;
+   }
+
+   s_fBattleDrawn = FALSE;
 
    if (s_fShown && SDL_GetTicks() - s_qwLastWalk <= MM_WALK_TIMEOUT_MS)
    {
