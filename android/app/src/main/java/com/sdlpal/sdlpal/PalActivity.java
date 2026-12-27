@@ -56,9 +56,12 @@ public class PalActivity extends SDLActivity {
     //
     // 小地图副屏（minimap.c 通过 JNI 调这几个方法）
     //
-    private static MinimapPresentation sMinimap;
-    private static ByteBuffer sMinimapPixels;
+    private static volatile MinimapPresentation sMinimap;
+    private static volatile ByteBuffer sMinimapPixels;
     private static final ConcurrentLinkedQueue<int[]> sMinimapTaps = new ConcurrentLinkedQueue<>();
+    private static volatile int sMinimapW, sMinimapH;
+    private static volatile boolean sMinimapWanted;   // native 已经开过副屏
+    private static volatile boolean sMinimapPaused;   // 回到桌面期间不显示副屏
 
     // 能开 Presentation 的副屏：返回 {宽, 高}（按旋转后的实际显示方向），没有就返回 null
     public static int[] minimapDisplaySize() {
@@ -98,45 +101,86 @@ public class PalActivity extends SDLActivity {
         return null;
     }
 
-    public static boolean minimapOpen(final int width, final int height, final ByteBuffer pixels) {
+    // 找能开 Presentation 的副屏（AYN Thor 的下屏）
+    private static Display findMinimapDisplay() {
         if (mSingleton == null) {
-            return false;
+            return null;
         }
         DisplayManager dm = (DisplayManager)mSingleton.getSystemService(Context.DISPLAY_SERVICE);
         if (dm == null) {
-            return false;
+            return null;
         }
-        Display target = null;
         for (Display d : dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
             if ((d.getFlags() & Display.FLAG_PRESENTATION) != 0) {
-                target = d;
-                break;
+                return d;
             }
         }
-        if (target == null) {
+        return null;
+    }
+
+    public static boolean minimapOpen(final int width, final int height, final ByteBuffer pixels) {
+        if (mSingleton == null || sMinimapPaused) {
+            return false;
+        }
+        if (findMinimapDisplay() == null) {
             return false;
         }
 
-        final Display display = target;
         sMinimapPixels = pixels;
+        sMinimapW = width;
+        sMinimapH = height;
+        sMinimapWanted = true;
         sMinimapTaps.clear();
+        showMinimap();
+        return true;
+    }
+
+    // 在副屏上把 Presentation 建起来。新建的位图是空的（背景色），native 下一帧会推进来。
+    private static void showMinimap() {
+        if (mSingleton == null || sMinimapPaused || !sMinimapWanted || sMinimap != null) {
+            return;
+        }
+        final Display display = findMinimapDisplay();
+        if (display == null) {
+            return;
+        }
+        final int width = sMinimapW, height = sMinimapH;
         mSingleton.runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    if (sMinimap != null) {
-                        sMinimap.dismiss();
-                        sMinimap = null;
+                    if (sMinimap != null || sMinimapPaused || !sMinimapWanted) {
+                        return;
                     }
-                    sMinimap = new MinimapPresentation(mSingleton, display, width, height);
-                    sMinimap.show();
+                    MinimapPresentation p = new MinimapPresentation(mSingleton, display, width, height);
+                    sMinimap = p;
+                    p.show();
                 } catch (Exception e) {
                     Log.e(TAG, "minimap presentation failed", e);
                     sMinimap = null;
                 }
             }
         });
-        return true;
+    }
+
+    // 撤掉副屏上的 Presentation。native 那边保持“已开”，回到前台时再 show 一次。
+    private static void hideMinimap() {
+        final MinimapPresentation presentation = sMinimap;
+        sMinimap = null;
+        sMinimapTaps.clear();
+        if (presentation == null || mSingleton == null) {
+            return;
+        }
+        mSingleton.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    presentation.dismiss();
+                } catch (Exception e) {
+                    Log.e(TAG, "minimap hide failed", e);
+                }
+            }
+        });
     }
 
     public static void minimapFrame() {
@@ -158,22 +202,9 @@ public class PalActivity extends SDLActivity {
     }
 
     public static void minimapClose() {
-        final MinimapPresentation presentation = sMinimap;
-        sMinimap = null;
+        sMinimapWanted = false;
         sMinimapPixels = null;
-        if (presentation == null || mSingleton == null) {
-            return;
-        }
-        mSingleton.runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    presentation.dismiss();
-                } catch (Exception e) {
-                    Log.e(TAG, "minimap close failed", e);
-                }
-            }
-        });
+        hideMinimap();
     }
 
     // 副屏上的点按（位图坐标），native 每帧取走
@@ -260,14 +291,20 @@ public class PalActivity extends SDLActivity {
         if (!this.isFinishing() && mediaPlayer != null) {
             mediaPlayer.pause();
         }
+        // 回到桌面/切走时副屏也要让出来：Presentation 挂在 activity 上，不撤掉会一直停在副屏上
+        sMinimapPaused = true;
+        hideMinimap();
         super.onPause();
     }
 
     @Override
     protected void onResume() {
+        sMinimapPaused = false;
         if (mediaPlayer != null) {
             mediaPlayer.start();
         }
         super.onResume();
+        // 回到前台再把副屏建起来（新建的位图是空的，native 下一帧会推进来）
+        showMinimap();
     }
 }

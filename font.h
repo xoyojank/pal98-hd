@@ -121,6 +121,42 @@ PAL_FontHeight(
 	void
 );
 
+/*++
+  Purpose:
+
+    Get the glyph bitmap of a character, for callers which draw into a buffer
+    of their own instead of an SDL surface (e.g. the minimap on the second
+    screen).
+
+  Parameters:
+
+    [IN]  wChar - the unicode character.
+
+    [OUT] lpMask - receives w * h bytes (1 = ink, 0 = empty), row by row.
+                   May be NULL if only the size is wanted.
+
+    [OUT] lpWidth - the width of the glyph in pixels (8 or 16). May be NULL.
+
+    [OUT] lpHeight - the height of the glyph in pixels. May be NULL.
+
+    [OUT] lpOffsetX - the x offset of the glyph inside its cell. May be NULL.
+
+    [OUT] lpOffsetY - the y offset of the glyph inside its cell. May be NULL.
+
+  Return value:
+
+    TRUE if the character has a glyph, FALSE otherwise.
+--*/
+BOOL
+PAL_GetGlyphMask(
+	uint16_t                 wChar,
+	BYTE                    *lpMask,
+	int                     *lpWidth,
+	int                     *lpHeight,
+	int                     *lpOffsetX,
+	int                     *lpOffsetY
+);
+
 PAL_C_LINKAGE_END
 
 #endif

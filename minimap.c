@@ -259,7 +259,7 @@ MM_EnsureInit(
    g_mm.iIdxMap = -1;
    g_mm.iZoom = MM_ZOOM_DEFAULT;
    g_mm.fShowNpc = TRUE;
-   g_mm.fShowItems = TRUE;
+   g_mm.fShowItems = FALSE;      // 宝物点默认不显示，按按钮或 I 键再开
 }
 
 //
@@ -659,6 +659,65 @@ MM_Dot(
    }
 }
 
+//
+// 文字：用游戏自己的字形（font.c），按整数倍放大后画到位图上
+//
+static VOID
+MM_DrawGlyph(
+   int            x,
+   int            y,
+   int            iScale,
+   const BYTE    *pMask,
+   int            w,
+   int            h,
+   Uint32         rgba
+)
+{
+   int i, j;
+
+   for (j = 0; j < h; j++)
+   {
+      for (i = 0; i < w; i++)
+      {
+         if (pMask[j * w + i])
+         {
+            MM_FillRect(x + i * iScale, y + j * iScale, iScale, iScale, rgba);
+         }
+      }
+   }
+}
+
+// rgbaShadow 为 0 时不画阴影
+static VOID
+MM_DrawText(
+   int            x,
+   int            y,
+   int            iScale,
+   const char    *psz,
+   Uint32         rgba,
+   Uint32         rgbaShadow
+)
+{
+   BYTE rgMask[16 * 16];
+   int  gw, gh, gox, goy;
+
+   for (; *psz != '\0'; psz++)
+   {
+      if (!PAL_GetGlyphMask((uint16_t)(unsigned char)*psz, rgMask, &gw, &gh, &gox, &goy))
+      {
+         continue;
+      }
+
+      if (rgbaShadow != 0)
+      {
+         MM_DrawGlyph(x + (gox + 1) * iScale, y + (goy + 1) * iScale, iScale, rgMask, gw, gh, rgbaShadow);
+      }
+      MM_DrawGlyph(x + gox * iScale, y + goy * iScale, iScale, rgMask, gw, gh, rgba);
+
+      x += (gw + 1) * iScale;
+   }
+}
+
 static VOID
 MM_Render(
    VOID
@@ -833,9 +892,9 @@ MM_Render(
    //
    // 右上角一列按钮：放大、缩小、NPC 点、宝物点
    //
-   iBtnSize = iRef / 9;
+   iBtnSize = iRef / 14;
    if (iBtnSize < 32) iBtnSize = 32;
-   if (iBtnSize > 120) iBtnSize = 120;
+   if (iBtnSize > 84) iBtnSize = 84;
    iBtnGap = iBtnSize / 5;
    iBtnX = ox + iOutW - iBtnSize - iBtnGap;
    iBtnY = oy + iBtnGap;
@@ -845,10 +904,13 @@ MM_Render(
       SDL_Rect *pBtn = &g_mm.rgBtn[i];
       int       cx = iBtnX + iBtnSize / 2;
       int       cy = iBtnY + i * (iBtnSize + iBtnGap) + iBtnSize / 2;
-      int       iBar = iBtnSize / 8;
+      int       iBar = iBtnSize / 8;      // 图标都按按钮尺寸取比例，跟着一起缩
       int       iLen = iBtnSize / 3;
+      int       iFrame = iBtnSize / 38;
 
       if (iBar < 2) iBar = 2;
+      if (iLen < 6) iLen = 6;
+      if (iFrame < 1) iFrame = 1;
 
       pBtn->x = iBtnX;
       pBtn->y = iBtnY + i * (iBtnSize + iBtnGap);
@@ -856,7 +918,7 @@ MM_Render(
       pBtn->h = iBtnSize;
 
       MM_FillRect(pBtn->x, pBtn->y, pBtn->w, pBtn->h, MM_COLOR(0x10, 0x0E, 0x0B));
-      MM_FrameRect(pBtn->x, pBtn->y, pBtn->w, pBtn->h, 2, MM_COLOR(0xC8, 0xA8, 0x6A));
+      MM_FrameRect(pBtn->x, pBtn->y, pBtn->w, pBtn->h, iFrame, MM_COLOR(0xC8, 0xA8, 0x6A));
 
       switch (i)
       {
@@ -894,6 +956,26 @@ MM_Render(
 
       default:
          break;
+      }
+   }
+
+   //
+   // 左上角：金钱（只有数字，不加底框）
+   //
+   {
+      char szCash[16];
+      int  iGlyphH = 0, iScale;
+
+      if (PAL_GetGlyphMask((uint16_t)'0', NULL, NULL, &iGlyphH, NULL, NULL) && iGlyphH > 0)
+      {
+         snprintf(szCash, sizeof(szCash), "%u", (unsigned)gpGlobals->dwCash);
+
+         iScale = (iRef / 20 + iGlyphH / 2) / iGlyphH;
+         if (iScale < 1) iScale = 1;
+         if (iScale > 8) iScale = 8;
+
+         MM_DrawText(ox + iBtnGap, oy + iBtnGap, iScale, szCash,
+            MM_COLOR(0xF0, 0xC0, 0x40), MM_COLOR(0x40, 0x2C, 0x08));
       }
    }
 }

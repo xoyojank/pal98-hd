@@ -692,3 +692,62 @@ PAL_FontHeight(
 {
 	return _font_height;
 }
+
+BOOL
+PAL_GetGlyphMask(
+	uint16_t                 wChar,
+	BYTE                    *lpMask,
+	int                     *lpWidth,
+	int                     *lpHeight,
+	int                     *lpOffsetX,
+	int                     *lpOffsetY
+)
+{
+	int i, j, w, h;
+
+	//
+	// Same lookup as PAL_DrawCharOnSurface.
+	//
+	if ((wChar >= unicode_lower_top && wChar < unicode_upper_base) ||
+		wChar >= unicode_upper_top || (_font_height == 8 && wChar >= 0x100))
+	{
+		return FALSE;
+	}
+
+	if (wChar >= unicode_upper_base)
+	{
+		wChar -= (unicode_upper_base - unicode_lower_top);
+	}
+
+	w = (font_width[wChar] == 32) ? 16 : 8;
+	h = _font_height;
+
+	//
+	// Callers use a 16x16 mask, as PAL_DrawCharOnSurface does.
+	//
+	if (w > 16 || h > 16)
+	{
+		return FALSE;
+	}
+
+	if (lpWidth != NULL) *lpWidth = w;
+	if (lpHeight != NULL) *lpHeight = h;
+	if (lpOffsetX != NULL) *lpOffsetX = (font_offset_x != NULL) ? font_offset_x[wChar] : 0;
+	if (lpOffsetY != NULL) *lpOffsetY = (font_offset_y != NULL) ? font_offset_y[wChar] : 0;
+
+	if (lpMask != NULL)
+	{
+		for (i = 0; i < h; i++)
+		{
+			for (j = 0; j < w; j++)
+			{
+				if (w == 16)
+					lpMask[i * w + j] = (unicode_font[wChar][i * 2 + j / 8] >> (7 - j % 8)) & 1;
+				else
+					lpMask[i * w + j] = (unicode_font[wChar][i] >> (7 - j)) & 1;
+			}
+		}
+	}
+
+	return TRUE;
+}
