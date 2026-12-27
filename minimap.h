@@ -52,6 +52,21 @@ MINIMAP_NoteTrigger(
 );
 
 //
+// 商店：副屏显示当前选中的道具（图标、名称、说明、价格、拥有数、金钱）。
+// fSelling 为 TRUE 表示在卖（价格按一半算）。离开商店时调 MINIMAP_ShopLeave()。
+//
+VOID
+MINIMAP_ShopItem(
+   WORD           wObjectID,
+   BOOL           fSelling
+);
+
+VOID
+MINIMAP_ShopLeave(
+   VOID
+);
+
+//
 // 副屏上的点按，坐标是副屏位图的像素。没有命中按钮就什么都不做。
 //
 VOID

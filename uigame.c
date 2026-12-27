@@ -20,6 +20,7 @@
 //
 
 #include "main.h"
+#include "minimap.h"
 
 static BOOL __buymenu_firsttime_render;
 
@@ -1851,6 +1852,8 @@ PAL_BuyMenu_OnItemChange(
    int                 i, j, n, iPlayerID, x, y;
    PAL_LARGE BYTE      bufImage[2048];
 
+   MINIMAP_ShopItem(wCurrentItem, FALSE);     // 副屏：显示当前选中的道具
+
    //
    // Prepare item bakcground box pos
    //
@@ -2031,6 +2034,8 @@ PAL_BuyMenu(
          }
       }
    }
+
+   MINIMAP_ShopLeave();
 }
 
 static VOID
@@ -2055,6 +2060,8 @@ PAL_SellMenu_OnItemChange(
 --*/
 {
    WORD x = 100, y = 150;
+
+   MINIMAP_ShopItem(wCurrentItem, TRUE);      // 副屏：显示当前选中的道具
 
    //
    // Draw the cash amount
@@ -2115,6 +2122,8 @@ PAL_SellMenu(
          }
       }
    }
+
+   MINIMAP_ShopLeave();
 }
 
 VOID

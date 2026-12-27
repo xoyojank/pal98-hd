@@ -279,6 +279,21 @@ BOOL VIDEO_HD_ShakeActive(VOID);
 BOOL VIDEO_HD_CapturePending(VOID);
 BOOL VIDEO_HD_AutoPack(VOID);
 BOOL VIDEO_HD_ArtPresent(VOID);
+//
+// 取一张原版 RLE 位图对应的高清图（RGBA32，缓存里已有的直接给），给副屏小地图这类不走 GPU 界面层的
+// 地方用。没有高清图（没装高清包 / 这张图没重绘）返回 NULL。返回的表面归缓存所有，调用方不要释放。
+//
+SDL_Surface *VIDEO_HD_PictureForRLE(LPCBITMAPRLE lpBitmapRLE);
+//
+// 拼一张高清羊皮纸面板（ui/panel9.png 按九宫格拉伸成 w x h，四角 c 像素见方不变形），RGBA32。
+// 正在用高清包、素材在才给，否则返回 NULL。调用方负责 SDL_DestroySurface。
+//
+SDL_Surface *VIDEO_HD_PanelSurface(int w, int h, int c);
+//
+// 高清羊皮纸面板的原始素材（ui/panel9.png，RGBA32：四角 130、中段 300）。给需要自己拼面板（比如
+// 按主屏的纹理密度平铺）的调用方用。正在用高清包、素材在才给，否则返回 NULL。归缓存所有，不要释放。
+//
+SDL_Surface *VIDEO_HD_PanelSource(VOID);
 VOID VIDEO_HDUI_FromWindow(float nx, float ny, int *px, int *py);
 VOID VIDEO_HDUI_ToCanvas(int x, int y, int *px, int *py);
 VOID VIDEO_HD_SetAmbient(BOOL fOn);
@@ -356,6 +371,9 @@ PAL_C_LINKAGE_END
 #define VIDEO_HD_CapturePending()             FALSE
 #define VIDEO_HD_AutoPack()                   FALSE
 #define VIDEO_HD_ArtPresent()                 FALSE
+#define VIDEO_HD_PictureForRLE(p)             NULL
+#define VIDEO_HD_PanelSurface(w, h, c)        NULL
+#define VIDEO_HD_PanelSource()                NULL
 #define VIDEO_HDUI_FromWindow(a, b, c, d)     (*(c) = *(d) = -1)
 #define VIDEO_HDUI_ToCanvas(a, b, c, d)       (*(c) = *(d) = -1)
 #define VIDEO_HD_SetAmbient(on)               ((void)0)

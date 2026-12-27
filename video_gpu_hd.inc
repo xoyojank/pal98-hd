@@ -2540,6 +2540,92 @@ VIDEO_HDUI_Picture(
    return NULL;
 }
 
+SDL_Surface *
+VIDEO_HD_PanelSource(
+   VOID
+)
+/*++
+  高清羊皮纸面板的原始素材（ui/panel9.png，RGBA32），给副屏小地图这类自己拼面板的调用方用。
+  正在用高清包、素材在才给，否则返回 NULL。归这里的缓存所有，调用方不要释放。
+--*/
+{
+   static SDL_Surface *pSrc = NULL;
+
+   if (pSrc != NULL)
+   {
+      return pSrc;
+   }
+   if (!VIDEO_HD_Shown())
+   {
+      return NULL;
+   }
+
+   {
+      SDL_Surface *pRaw = HD_ImageLoad(PAL_va(0, "%s/ui/panel9.png", gHD.szArt));
+
+      if (pRaw == NULL)
+      {
+         return NULL;
+      }
+      pSrc = SDL_ConvertSurface(pRaw, SDL_PIXELFORMAT_RGBA32);
+      SDL_DestroySurface(pRaw);
+   }
+
+   return pSrc;
+}
+
+SDL_Surface *
+VIDEO_HD_PanelSurface(
+   int w,
+   int h,
+   int c
+)
+/*++
+  拼一张高清羊皮纸面板（ui/panel9.png 九宫格拉伸成 w x h），给副屏小地图这类不走 GPU 界面层的调用方用。
+  正在用高清包、素材在才给，否则返回 NULL。调用方负责 SDL_DestroySurface。
+--*/
+{
+   if (!VIDEO_HD_Shown())
+   {
+      return NULL;
+   }
+
+   return VIDEO_HD_BuildPanel(w, h, c);
+}
+
+SDL_Surface *
+VIDEO_HD_PictureForRLE(
+   LPCBITMAPRLE lpBitmapRLE
+)
+/*++
+  取一张原版 RLE 位图对应的高清图（RGBA32），给副屏小地图这类不走 GPU 界面层的调用方用。
+  正在用高清包（VIDEO_HD_Shown）、这张图有重绘、缓存没满才给，否则返回 NULL。
+  返回的表面归缓存所有，调用方不要释放。
+--*/
+{
+   const BYTE *pRLE = (const BYTE *)lpBitmapRLE;
+   int         rw, rh;
+
+   if (lpBitmapRLE == NULL || !VIDEO_HD_Shown())
+   {
+      return NULL;
+   }
+
+   rw = PAL_RLEGetWidth(lpBitmapRLE);
+   rh = PAL_RLEGetHeight(lpBitmapRLE);
+   if (rw <= 0 || rh <= 0)
+   {
+      return NULL;
+   }
+
+   if (pRLE[0] == 0x02 && pRLE[1] == 0x00 && pRLE[2] == 0x00 && pRLE[3] == 0x00)
+   {
+      pRLE += 4;
+   }
+
+   return VIDEO_HDUI_Picture(VIDEO_GPU_HDHash(pRLE, VIDEO_GPU_HDRLELength(pRLE, rw, rh)));
+}
+
 VOID
 VIDEO_HDUI_SetOverlay(
    BOOL fOn

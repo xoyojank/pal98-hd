@@ -100,6 +100,13 @@ static BOOL      s_fBlank;      // 副屏上现在是黑屏
 static Uint64    s_qwHoldUntil;
 
 //
+// 商店：副屏显示当前选中的道具（见 MINIMAP_ShopItem）
+//
+static BOOL      s_fShop, s_fShopDrawn, s_fShopSell;
+static WORD      s_wShopItem;
+static Uint64    s_qwShopNext;
+
+//
 // 平台侧：副屏
 //
 #if defined(__ANDROID__)
@@ -724,6 +731,1202 @@ MM_DrawText(
    }
 }
 
+//
+// 一行 ASCII 文字的宽度（像素）；字间距固定 1 个字形像素
+//
+static int
+MM_TextWidth(
+   const char    *psz,
+   int            iScale
+)
+{
+   int w = 0, gw, gh;
+
+   for (; *psz != '\0'; psz++)
+   {
+      if (!PAL_GetGlyphMask((uint16_t)(unsigned char)*psz, NULL, &gw, &gh, NULL, NULL))
+      {
+         continue;
+      }
+      w += (gw + 1) * iScale;
+   }
+
+   return (w > 0) ? w - iScale : 0;
+}
+
+//
+// 宽字符文字（道具名、说明）：同样用游戏自己的字形，按整数倍放大
+//
+static int
+MM_GlyphAdvance(
+   WCHAR          wChar,
+   int            iScale
+)
+{
+   int gw = 0, gh = 0;
+
+   if (!PAL_GetGlyphMask((uint16_t)wChar, NULL, &gw, &gh, NULL, NULL))
+   {
+      return 0;
+   }
+
+   return (gw + 1) * iScale;
+}
+
+static int
+MM_TextWidthW(
+   LPCWSTR        psz,
+   int            iScale
+)
+{
+   int w = 0, last = 0;
+
+   for (; *psz != L'\0'; psz++)
+   {
+      int a = MM_GlyphAdvance(*psz, iScale);
+
+      if (a == 0)
+      {
+         continue;
+      }
+      w += a;
+      last = a;
+   }
+
+   return (w > 0) ? w - iScale : 0;
+}
+
+static VOID
+MM_DrawTextW(
+   LPCWSTR        psz,
+   int            x,
+   int            y,
+   int            iScale,
+   Uint32         rgba,
+   Uint32         rgbaShadow
+)
+{
+   BYTE rgMask[16 * 16];
+   int  gw, gh, gox, goy;
+
+   for (; *psz != L'\0'; psz++)
+   {
+      if (!PAL_GetGlyphMask((uint16_t)*psz, rgMask, &gw, &gh, &gox, &goy))
+      {
+         continue;
+      }
+
+      if (rgbaShadow != 0)
+      {
+         MM_DrawGlyph(x + (gox + 1) * iScale, y + (goy + 1) * iScale, iScale, rgMask, gw, gh, rgbaShadow);
+      }
+      MM_DrawGlyph(x + gox * iScale, y + goy * iScale, iScale, rgMask, gw, gh, rgba);
+
+      x += (gw + 1) * iScale;
+   }
+}
+
+//
+// 多行文字：' * ' 强制换行，超过 iMaxW 也换行。返回画了几行。
+//
+static int
+MM_DrawWrappedTextW(
+   LPCWSTR        psz,
+   int            x,
+   int            y,
+   int            iScale,
+   int            iMaxW,
+   int            iLineH,
+   int            iMaxLines,
+   Uint32         rgba,
+   Uint32         rgbaShadow
+)
+{
+   BYTE rgMask[16 * 16];
+   int  nLines = 0;
+
+   while (*psz != L'\0' && nLines < iMaxLines)
+   {
+      int gw, gh, gox, goy, w = 0, nChars = 0;
+
+      while (*psz != L'\0' && *psz != L'*')
+      {
+         int a = MM_GlyphAdvance(*psz, iScale);
+
+         if (a == 0)
+         {
+            psz++;
+            continue;
+         }
+         if (nChars > 0 && w + a - iScale > iMaxW)
+         {
+            break;
+         }
+
+         if (PAL_GetGlyphMask((uint16_t)*psz, rgMask, &gw, &gh, &gox, &goy))
+         {
+            if (rgbaShadow != 0)
+            {
+               MM_DrawGlyph(x + w + (gox + 1) * iScale, y + (goy + 1) * iScale, iScale, rgMask, gw, gh, rgbaShadow);
+            }
+            MM_DrawGlyph(x + w + gox * iScale, y + goy * iScale, iScale, rgMask, gw, gh, rgba);
+         }
+
+         w += a;
+         nChars++;
+         psz++;
+      }
+
+      if (*psz == L'*')
+      {
+         psz++;
+      }
+
+      y += iLineH;
+      nLines++;
+   }
+
+   return nLines;
+}
+
+//
+// RLE 位图（道具图标）按整数倍放大直接画进副屏位图，透明处跳过
+//
+static VOID
+MM_DrawRLE(
+   const BYTE    *p,
+   int            x,
+   int            y,
+   int            iScale
+)
+{
+   SDL_Color *pPal = VIDEO_GetPalette();
+   int        iWidth, iHeight, iLen, i, iSrcX, iCurY, j;
+   BYTE       T;
+
+   if (p == NULL || pPal == NULL)
+   {
+      return;
+   }
+
+   if (p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00)
+   {
+      p += 4;
+   }
+
+   iWidth = p[0] | (p[1] << 8);
+   iHeight = p[2] | (p[3] << 8);
+   p += 4;
+
+   if (iWidth <= 0 || iHeight <= 0 || iWidth > 512 || iHeight > 512)
+   {
+      return;
+   }
+
+   iLen = iWidth * iHeight;
+   iSrcX = 0;
+   iCurY = 0;
+
+   for (i = 0; i < iLen;)
+   {
+      T = *p++;
+      if ((T & 0x80) && T <= 0x80 + iWidth)
+      {
+         //
+         // 一段透明像素
+         //
+         i += T - 0x80;
+         iSrcX += T - 0x80;
+         while (iSrcX >= iWidth)
+         {
+            iSrcX -= iWidth;
+            iCurY++;
+         }
+      }
+      else
+      {
+         for (j = 0; j < T; j++)
+         {
+            BYTE idx = p[j];
+
+            MM_FillRect(x + iSrcX * iScale, y + iCurY * iScale, iScale, iScale,
+               MM_COLOR(pPal[idx].r, pPal[idx].g, pPal[idx].b));
+
+            if (++iSrcX >= iWidth)
+            {
+               iSrcX -= iWidth;
+               iCurY++;
+            }
+         }
+         p += T;
+         i += T;
+      }
+   }
+}
+
+//
+// SDL 表面（RGBA32，高清道具图）缩放后混进副屏位图
+//
+static VOID
+MM_DrawSurface(
+   SDL_Surface   *p,
+   int            x,
+   int            y,
+   int            w,
+   int            h
+)
+{
+   const Uint32 *pPx;
+   int           iPitch, i, j;
+
+   if (p == NULL || p->pixels == NULL || p->w <= 0 || p->h <= 0 || w <= 0 || h <= 0)
+   {
+      return;
+   }
+
+   pPx = (const Uint32 *)p->pixels;
+   iPitch = p->pitch / 4;
+
+   for (j = 0; j < h; j++)
+   {
+      int sy = j * p->h / h;
+      int yy = y + j;
+
+      if (yy < s_clipY0 || yy >= s_clipY1)
+      {
+         continue;
+      }
+
+      for (i = 0; i < w; i++)
+      {
+         int    sx = i * p->w / w;
+         int    xx = x + i;
+         Uint32 px, a, r, g, b, dst;
+
+         if (xx < s_clipX0 || xx >= s_clipX1)
+         {
+            continue;
+         }
+
+         px = pPx[sy * iPitch + sx];          // SDL_PIXELFORMAT_RGBA32：小端读出来是 0xAABBGGRR
+         a = (px >> 24) & 0xFF;
+         if (a == 0)
+         {
+            continue;
+         }
+         r = px & 0xFF;
+         g = (px >> 8) & 0xFF;
+         b = (px >> 16) & 0xFF;
+
+         dst = g_mm.pOut[yy * g_mm.iOutW + xx];
+         if (a == 0xFF)
+         {
+            g_mm.pOut[yy * g_mm.iOutW + xx] = MM_COLOR(r, g, b);
+         }
+         else
+         {
+            Uint32 dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
+
+            r = (r * a + dr * (255 - a)) / 255;
+            g = (g * a + dg * (255 - a)) / 255;
+            b = (b * a + db * (255 - a)) / 255;
+            g_mm.pOut[yy * g_mm.iOutW + xx] = MM_COLOR(r, g, b);
+         }
+      }
+   }
+}
+
+//
+// 装备对比：把道具临时装到每个队员身上跑一遍装备效果，记下攻击 / 防御 / 仙术 / 身法的变化
+//
+#define MM_CMP_STATS 4
+
+typedef struct
+{
+   BOOL  fCan;                     // 这个角色能装
+   int   rgDelta[MM_CMP_STATS];    // 攻击、防御、仙术、身法的变化
+} MM_EQUIP_CMP;
+
+static MM_EQUIP_CMP s_rgCmp[MAX_PLAYER_ROLES];
+static int          s_nCmp;
+static WORD         s_wCmpItem;    // 已经算过对比的道具（0 = 没算过）
+
+//
+// 道具装到哪个部位：扫装备脚本里的 0x0018（装上道具），operand[0] - 0x0B 就是部位
+//
+static BOOL
+MM_ItemEquipPart(
+   WORD           wObject,
+   int           *piPart
+)
+{
+   WORD w = gpGlobals->g.rgObject[wObject].item.wScriptOnEquip;
+   int  i;
+
+   for (i = 0; w != 0 && i < MM_SCRIPT_LIMIT && w < gpGlobals->g.nScriptEntry; i++)
+   {
+      LPSCRIPTENTRY p = &(gpGlobals->g.lprgScriptEntry[w]);
+
+      if (p->wOperation == 0x0018)
+      {
+         int iPart = (int)p->rgwOperand[0] - 0x0B;
+
+         if (iPart >= 0 && iPart <= MAX_PLAYER_EQUIPMENTS)
+         {
+            *piPart = iPart;
+            return TRUE;
+         }
+         return FALSE;
+      }
+
+      if (p->wOperation == 0x0000)
+      {
+         break;
+      }
+      w++;
+   }
+
+   return FALSE;
+}
+
+static VOID
+MM_ComputeEquipCmp(
+   WORD           wObject
+)
+{
+   int  iPart = -1, i, j;
+   WORD rgSavedScript[MAX_OBJECTS];
+
+   s_nCmp = 0;
+   s_wCmpItem = wObject;
+
+   if (gpGlobals == NULL || wObject == 0 || wObject >= MAX_OBJECTS)
+   {
+      return;
+   }
+   if (!(gpGlobals->g.rgObject[wObject].item.wFlags & kItemFlagEquipable))
+   {
+      return;
+   }
+   if (!MM_ItemEquipPart(wObject, &iPart))
+   {
+      return;
+   }
+
+   //
+   // PAL_UpdateEquipments 会把每件装备的脚本入口存回去，跑完还原，免得「只跑一次」的脚本被推进
+   //
+   for (i = 0; i < MAX_OBJECTS; i++)
+   {
+      rgSavedScript[i] = gpGlobals->g.rgObject[i].item.wScriptOnEquip;
+   }
+
+   for (j = 0; j <= gpGlobals->wMaxPartyMemberIndex && j < MAX_PLAYER_ROLES; j++)
+   {
+      WORD          wRole = gpGlobals->rgParty[j].wPlayerRole;
+      MM_EQUIP_CMP *p = &s_rgCmp[s_nCmp];
+      WORD          wOld;
+      WORD          rg0[MM_CMP_STATS], rg1[MM_CMP_STATS];
+
+      p->fCan = (gpGlobals->g.rgObject[wObject].item.wFlags &
+         (kItemFlagEquipableByPlayerRole_First << wRole)) != 0;
+      for (i = 0; i < MM_CMP_STATS; i++)
+      {
+         p->rgDelta[i] = 0;
+      }
+
+      if (p->fCan)
+      {
+         wOld = gpGlobals->g.PlayerRoles.rgwEquipment[iPart][wRole];
+         rg0[0] = PAL_GetPlayerAttackStrength(wRole);
+         rg0[1] = PAL_GetPlayerDefense(wRole);
+         rg0[2] = PAL_GetPlayerMagicStrength(wRole);
+         rg0[3] = PAL_GetPlayerDexterity(wRole);
+
+         //
+         // 临时装上：槽位先填好，脚本里的 0x0018 看到「已经装着它」就不会动背包
+         //
+         gpGlobals->g.PlayerRoles.rgwEquipment[iPart][wRole] = wObject;
+         PAL_UpdateEquipments();
+
+         rg1[0] = PAL_GetPlayerAttackStrength(wRole);
+         rg1[1] = PAL_GetPlayerDefense(wRole);
+         rg1[2] = PAL_GetPlayerMagicStrength(wRole);
+         rg1[3] = PAL_GetPlayerDexterity(wRole);
+
+         for (i = 0; i < MM_CMP_STATS; i++)
+         {
+            p->rgDelta[i] = (int)rg1[i] - (int)rg0[i];
+         }
+
+         gpGlobals->g.PlayerRoles.rgwEquipment[iPart][wRole] = wOld;
+         PAL_UpdateEquipments();
+      }
+
+      s_nCmp++;
+   }
+
+   for (i = 0; i < MAX_OBJECTS; i++)
+   {
+      gpGlobals->g.rgObject[i].item.wScriptOnEquip = rgSavedScript[i];
+   }
+}
+
+//
+// 从 SDL 表面（RGBA32）的一块源区域取样画到副屏位图，双线性；fFlipX / fFlipY 镜像取样（平铺时用来消除接缝）
+//
+static VOID
+MM_DrawSurfaceRect(
+   SDL_Surface   *p,
+   int            sx,
+   int            sy,
+   int            sw,
+   int            sh,
+   int            dx,
+   int            dy,
+   int            dw,
+   int            dh,
+   BOOL           fFlipX,
+   BOOL           fFlipY
+)
+{
+   const Uint32 *pPx;
+   int           iPitch, i, j;
+
+   if (p == NULL || p->pixels == NULL || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0)
+   {
+      return;
+   }
+   if (sx < 0 || sy < 0 || sx + sw > p->w || sy + sh > p->h)
+   {
+      return;
+   }
+
+   pPx = (const Uint32 *)p->pixels;
+   iPitch = p->pitch / 4;
+
+   for (j = 0; j < dh; j++)
+   {
+      double v = ((j + 0.5) * sh) / dh - 0.5;
+      int    yy = dy + j, y0, y1;
+      double fy;
+
+      if (yy < s_clipY0 || yy >= s_clipY1)
+      {
+         continue;
+      }
+      if (fFlipY)
+      {
+         v = sh - 1 - v;
+      }
+      if (v < 0) v = 0;
+      if (v > sh - 1) v = sh - 1;
+      y0 = (int)v;
+      y1 = (y0 + 1 < sh) ? y0 + 1 : y0;
+      fy = v - y0;
+
+      for (i = 0; i < dw; i++)
+      {
+         double u = ((i + 0.5) * sw) / dw - 0.5;
+         int    xx = dx + i, x0, x1;
+         double fx;
+         Uint32 c00, c01, c10, c11, r, g, b, a, dst;
+         double fr, fg, fb, fa;
+
+         if (xx < s_clipX0 || xx >= s_clipX1)
+         {
+            continue;
+         }
+         if (fFlipX)
+         {
+            u = sw - 1 - u;
+         }
+         if (u < 0) u = 0;
+         if (u > sw - 1) u = sw - 1;
+         x0 = (int)u;
+         x1 = (x0 + 1 < sw) ? x0 + 1 : x0;
+         fx = u - x0;
+
+         //
+         // SDL_PIXELFORMAT_RGBA32：小端读出来是 0xAABBGGRR
+         //
+         c00 = pPx[(sy + y0) * iPitch + sx + x0];
+         c01 = pPx[(sy + y0) * iPitch + sx + x1];
+         c10 = pPx[(sy + y1) * iPitch + sx + x0];
+         c11 = pPx[(sy + y1) * iPitch + sx + x1];
+
+         fr = ((c00 & 0xFF) * (1 - fx) + (c01 & 0xFF) * fx) * (1 - fy) +
+            ((c10 & 0xFF) * (1 - fx) + (c11 & 0xFF) * fx) * fy;
+         fg = (((c00 >> 8) & 0xFF) * (1 - fx) + ((c01 >> 8) & 0xFF) * fx) * (1 - fy) +
+            (((c10 >> 8) & 0xFF) * (1 - fx) + ((c11 >> 8) & 0xFF) * fx) * fy;
+         fb = (((c00 >> 16) & 0xFF) * (1 - fx) + ((c01 >> 16) & 0xFF) * fx) * (1 - fy) +
+            (((c10 >> 16) & 0xFF) * (1 - fx) + ((c11 >> 16) & 0xFF) * fx) * fy;
+         fa = (((c00 >> 24) & 0xFF) * (1 - fx) + ((c01 >> 24) & 0xFF) * fx) * (1 - fy) +
+            (((c10 >> 24) & 0xFF) * (1 - fx) + ((c11 >> 24) & 0xFF) * fx) * fy;
+
+         a = (Uint32)(fa + 0.5);
+         if (a == 0)
+         {
+            continue;
+         }
+         r = (Uint32)(fr + 0.5);
+         g = (Uint32)(fg + 0.5);
+         b = (Uint32)(fb + 0.5);
+
+         dst = g_mm.pOut[yy * g_mm.iOutW + xx];
+         if (a >= 255)
+         {
+            g_mm.pOut[yy * g_mm.iOutW + xx] = MM_COLOR(r, g, b);
+         }
+         else
+         {
+            Uint32 dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
+
+            r = (r * a + dr * (255 - a)) / 255;
+            g = (g * a + dg * (255 - a)) / 255;
+            b = (b * a + db * (255 - a)) / 255;
+            g_mm.pOut[yy * g_mm.iOutW + xx] = MM_COLOR(r, g, b);
+         }
+      }
+   }
+}
+
+//
+// 羊皮纸面板（ui/panel9.png）：四角缩成 c 像素见方，四边和中间按 dTile 倍**镜像平铺**（不拉伸），
+// 这样副屏上的纸纹疏密和主屏的道具列表一致，接缝处也不会有硬边。
+//
+static VOID
+MM_DrawPanel9(
+   int            c,
+   double         dTile
+)
+{
+   SDL_Surface *p = VIDEO_HD_PanelSource();
+   const int    C = 130, E = 300;
+   int          W = g_mm.iOutW, H = g_mm.iOutH;
+   int          iTileW, iTileH, nX, nY, i, j;
+
+   if (p == NULL)
+   {
+      return;
+   }
+
+   if (c * 2 > W) c = W / 2;
+   if (c * 2 > H) c = H / 2;
+
+   iTileW = (int)(E * dTile);
+   iTileH = (int)(E * dTile);
+   if (iTileW < 1) iTileW = 1;
+   if (iTileH < 1) iTileH = 1;
+
+   //
+   // 四角
+   //
+   MM_DrawSurfaceRect(p, 0, 0, C, C, 0, 0, c, c, FALSE, FALSE);
+   MM_DrawSurfaceRect(p, C + E, 0, C, C, W - c, 0, c, c, FALSE, FALSE);
+   MM_DrawSurfaceRect(p, 0, C + E, C, C, 0, H - c, c, c, FALSE, FALSE);
+   MM_DrawSurfaceRect(p, C + E, C + E, C, C, W - c, H - c, c, c, FALSE, FALSE);
+
+   nX = (W - 2 * c + iTileW - 1) / iTileW;
+   nY = (H - 2 * c + iTileH - 1) / iTileH;
+
+   for (i = 0; i < nX; i++)
+   {
+      int dx = c + i * iTileW;
+      int dw = W - c - dx;
+
+      if (dw <= 0)
+      {
+         break;
+      }
+      if (dw > iTileW) dw = iTileW;
+
+      MM_DrawSurfaceRect(p, C, 0, E, C, dx, 0, dw, c, (i & 1) != 0, FALSE);
+      MM_DrawSurfaceRect(p, C, C + E, E, C, dx, H - c, dw, c, (i & 1) != 0, FALSE);
+   }
+
+   for (j = 0; j < nY; j++)
+   {
+      int dy = c + j * iTileH;
+      int dh = H - c - dy;
+
+      if (dh <= 0)
+      {
+         break;
+      }
+      if (dh > iTileH) dh = iTileH;
+
+      MM_DrawSurfaceRect(p, 0, C, C, E, 0, dy, c, dh, FALSE, (j & 1) != 0);
+      MM_DrawSurfaceRect(p, C + E, C, C, E, W - c, dy, c, dh, FALSE, (j & 1) != 0);
+   }
+
+   for (j = 0; j < nY; j++)
+   {
+      int dy = c + j * iTileH;
+      int dh = H - c - dy;
+
+      if (dh <= 0)
+      {
+         break;
+      }
+      if (dh > iTileH) dh = iTileH;
+
+      for (i = 0; i < nX; i++)
+      {
+         int dx = c + i * iTileW;
+         int dw = W - c - dx;
+
+         if (dw <= 0)
+         {
+            break;
+         }
+         if (dw > iTileW) dw = iTileW;
+
+         MM_DrawSurfaceRect(p, C, C, E, E, dx, dy, dw, dh, (i & 1) != 0, (j & 1) != 0);
+      }
+   }
+}
+
+//
+// 整幅乘一个颜色再各加一点：主屏那层过了画面调色，同一张面板在主屏上更偏橙、副屏上偏淡，
+// 这里把它压回主屏的色调
+//
+static VOID
+MM_TintAll(
+   Uint32         rgbaMul,
+   int            iAddR,
+   int            iAddG,
+   int            iAddB
+)
+{
+   int    i, n = g_mm.iOutW * g_mm.iOutH;
+   Uint32 tr = (rgbaMul >> 16) & 0xFF, tg = (rgbaMul >> 8) & 0xFF, tb = rgbaMul & 0xFF;
+
+   for (i = 0; i < n; i++)
+   {
+      Uint32 c = g_mm.pOut[i];
+      int    r = (int)(((c >> 16) & 0xFF) * tr / 255) + iAddR;
+      int    g = (int)(((c >> 8) & 0xFF) * tg / 255) + iAddG;
+      int    b = (int)((c & 0xFF) * tb / 255) + iAddB;
+
+      if (r < 0) r = 0;
+      if (r > 255) r = 255;
+      if (g < 0) g = 0;
+      if (g > 255) g = 255;
+      if (b < 0) b = 0;
+      if (b > 255) b = 255;
+
+      g_mm.pOut[i] = MM_COLOR(r, g, b);
+   }
+}
+
+//
+// 主屏商店列表用的那种框（gpSpriteUI 的九宫格，风格 1 = 商店列表），按整数倍放大铺开。
+// 角块各画一次，上下左右边和中间按块铺。返回角块的边长（像素），给内容留边用。
+//
+static int
+MM_DrawBox(
+   int            x,
+   int            y,
+   int            w,
+   int            h,
+   int            iStyle,
+   int            iScale
+)
+{
+   LPCBITMAPRLE rgBmp[3][3];
+   int          i, j, iLeftW, iRightW, iTopH, iBottomH, iMidW, iMidH;
+   int          nCols, nRows, iTotalW, iTotalH, bx, by, r, c, xx, yy;
+
+   if (gpSpriteUI == NULL)
+   {
+      return 0;
+   }
+
+   for (i = 0; i < 3; i++)
+   {
+      for (j = 0; j < 3; j++)
+      {
+         rgBmp[i][j] = PAL_SpriteGetFrame(gpSpriteUI, i * 3 + j + iStyle * 9);
+         if (rgBmp[i][j] == NULL)
+         {
+            return 0;
+         }
+      }
+   }
+
+   iLeftW = PAL_RLEGetWidth(rgBmp[0][0]) * iScale;
+   iRightW = PAL_RLEGetWidth(rgBmp[0][2]) * iScale;
+   iTopH = PAL_RLEGetHeight(rgBmp[0][0]) * iScale;
+   iBottomH = PAL_RLEGetHeight(rgBmp[2][0]) * iScale;
+   iMidW = PAL_RLEGetWidth(rgBmp[1][1]) * iScale;
+   iMidH = PAL_RLEGetHeight(rgBmp[1][1]) * iScale;
+
+   if (iMidW <= 0 || iMidH <= 0)
+   {
+      return 0;
+   }
+
+   nCols = (w - iLeftW - iRightW) / iMidW;
+   nRows = (h - iTopH - iBottomH) / iMidH;
+   if (nCols < 1) nCols = 1;
+   if (nRows < 1) nRows = 1;
+
+   iTotalW = iLeftW + nCols * iMidW + iRightW;
+   iTotalH = iTopH + nRows * iMidH + iBottomH;
+   bx = x + (w - iTotalW) / 2;
+   by = y + (h - iTotalH) / 2;
+
+   yy = by;
+   for (r = 0; r < nRows + 2; r++)
+   {
+      int m = (r == 0) ? 0 : ((r == nRows + 1) ? 2 : 1);
+
+      xx = bx;
+      for (c = 0; c < nCols + 2; c++)
+      {
+         int n = (c == 0) ? 0 : ((c == nCols + 1) ? 2 : 1);
+
+         MM_DrawRLE((const BYTE *)rgBmp[m][n], xx, yy, iScale);
+         xx += PAL_RLEGetWidth(rgBmp[m][n]) * iScale;
+      }
+      yy += PAL_RLEGetHeight(rgBmp[m][0]) * iScale;
+   }
+
+   return (iLeftW > iTopH) ? iLeftW : iTopH;
+}
+
+//
+// 量一下这段文字按宽度会占几行（和 MM_DrawWrappedTextW 的断行规则一样）
+//
+static int
+MM_CountWrappedLinesW(
+   LPCWSTR        psz,
+   int            iScale,
+   int            iMaxW
+)
+{
+   int nLines = 0;
+
+   while (*psz != L'\0')
+   {
+      int w = 0, nChars = 0;
+
+      while (*psz != L'\0' && *psz != L'*')
+      {
+         int a = MM_GlyphAdvance(*psz, iScale);
+
+         if (a == 0)
+         {
+            psz++;
+            continue;
+         }
+         if (nChars > 0 && w + a - iScale > iMaxW)
+         {
+            break;
+         }
+         w += a;
+         nChars++;
+         psz++;
+      }
+
+      if (*psz == L'*')
+      {
+         psz++;
+      }
+      nLines++;
+   }
+
+   return nLines;
+}
+
+//
+// 道具说明：各行连成一段（不按游戏自己的分行 ' * ' 提前断行）。返回长度。
+//
+static int
+MM_BuildItemDesc(
+   WCHAR         *pszOut,
+   int            nMax,
+   WORD           wObject
+)
+{
+   int     nLen = 0, nLines, i, k;
+   LPCWSTR rgLines[8];
+
+   pszOut[0] = L'\0';
+
+   for (i = 0; i < 8; i++)
+   {
+      rgLines[i] = NULL;
+   }
+
+   nLines = PAL_CollectDescLines(gpGlobals->g.rgObject[wObject].item.wScriptDesc, rgLines, 8);
+
+   if (nLines > 0)
+   {
+      for (i = 0; i < nLines && i < 8; i++)
+      {
+         if (rgLines[i] == NULL)
+         {
+            continue;
+         }
+         //
+         // 两行都是英文 / 数字时中间补一个空格，免得连在一起
+         //
+         if (nLen > 0 && rgLines[i][0] < 0x80 && pszOut[nLen - 1] < 0x80 && nLen < nMax - 2)
+         {
+            pszOut[nLen++] = L' ';
+         }
+         for (k = 0; rgLines[i][k] != L'\0' && nLen < nMax - 1; k++)
+         {
+            if (rgLines[i][k] != L'*')
+            {
+               pszOut[nLen++] = rgLines[i][k];
+            }
+         }
+      }
+   }
+   else if (gpGlobals->lpObjectDesc != NULL)
+   {
+      const WCHAR *d = PAL_GetObjectDesc(gpGlobals->lpObjectDesc, wObject);
+
+      if (d != NULL)
+      {
+         for (k = 0; d[k] != L'\0' && nLen < nMax - 1; k++)
+         {
+            if (d[k] != L'*')
+            {
+               pszOut[nLen++] = d[k];
+            }
+         }
+      }
+   }
+
+   pszOut[nLen] = L'\0';
+
+   return nLen;
+}
+
+//
+// 商店：副屏显示当前选中的道具——图标、名称、说明，以及装到每个队员身上各属性的变化
+//
+static VOID
+MM_RenderShop(
+   VOID
+)
+{
+   const int W = g_mm.iOutW, H = g_mm.iOutH;
+   int       iRef = (W < H) ? W : H;
+   int       iMargin = iRef / 20;
+   int       iScaleText, iLineH, iMaxW, y, i, iBorder;
+   int       iIconTarget, nDescLines, nRows;
+   WORD      wObject = s_wShopItem;
+   char      szNum[16];
+   WCHAR     szDesc[512];
+   BOOL      fParchment;      // 用主屏商店列表那种羊皮纸框做底（现代界面时保持深色底）
+   Uint32    rgbaText, rgbaTextShadow, rgbaHead, rgbaUp, rgbaDown, rgbaSame;
+
+   if (iMargin < 4)
+   {
+      iMargin = 4;
+   }
+
+   for (i = 0; i < W * H; i++)
+   {
+      g_mm.pOut[i] = MM_COLOR(0x0D, 0x0B, 0x08);
+   }
+
+   s_clipX0 = 0;
+   s_clipY0 = 0;
+   s_clipX1 = W;
+   s_clipY1 = H;
+
+   if (gpGlobals == NULL || wObject == 0 || wObject >= MAX_OBJECTS || gpGlobals->g.rgObject == NULL)
+   {
+      return;
+   }
+
+   //
+   // 底：主屏商店列表用的那张高清羊皮纸面板（ui/panel9.png）——四角缩放、四边和中间按主屏的纹理密度
+   // 镜像平铺铺满副屏，再按主屏的色调压一下（主屏那层过了画面调色，同一张素材在主屏上更偏橙）。
+   // 拿不到面板才退回原版九宫格框，再不行就深色底。
+   //
+   fParchment = FALSE;
+   iBorder = 0;
+
+   if (VIDEO_HD_PanelSource() != NULL)
+   {
+      MM_DrawPanel9(iRef / 14, 1.6);
+      MM_TintAll(MM_COLOR(0xFF, 0xEA, 0xD2), 8, 0, -7);
+      fParchment = TRUE;
+      iBorder = iRef / 14;
+   }
+
+   if (!fParchment)
+   {
+      int iScaleBox = iRef / 270;
+
+      if (iScaleBox < 2) iScaleBox = 2;
+      if (iScaleBox > 8) iScaleBox = 8;
+
+      iBorder = MM_DrawBox(0, 0, W, H, 1, iScaleBox);
+      if (iBorder > 0)
+      {
+         fParchment = TRUE;
+      }
+   }
+
+   if (iBorder > 0)
+   {
+      iMargin = iBorder + iRef / 60;
+   }
+
+   //
+   // 羊皮纸底上用墨色字，深色底上用浅色字
+   //
+   if (fParchment)
+   {
+      rgbaText = MM_COLOR(0x2A, 0x20, 0x17);
+      rgbaTextShadow = 0;
+      rgbaHead = MM_COLOR(0x78, 0x50, 0x28);
+      rgbaUp = MM_COLOR(0x1E, 0x78, 0x28);
+      rgbaDown = MM_COLOR(0xAA, 0x28, 0x1E);
+      rgbaSame = MM_COLOR(0x82, 0x78, 0x69);
+   }
+   else
+   {
+      rgbaText = MM_COLOR(0xE8, 0xD8, 0xB0);
+      rgbaTextShadow = MM_COLOR(0x20, 0x18, 0x0C);
+      rgbaHead = MM_COLOR(0xC8, 0xA8, 0x6A);
+      rgbaUp = MM_COLOR(0x7F, 0xE0, 0x7F);
+      rgbaDown = MM_COLOR(0xE8, 0x6A, 0x5A);
+      rgbaSame = MM_COLOR(0x8A, 0x80, 0x6C);
+   }
+
+   iScaleText = iRef / 240;
+   if (iScaleText < 1) iScaleText = 1;
+   if (iScaleText > 8) iScaleText = 8;
+
+   iMaxW = W - iMargin * 2;
+
+   //
+   // 说明文字和装备对比先准备好：布局要按它们的行数算，保证三个人的对比表放得下
+   //
+   MM_BuildItemDesc(szDesc, (int)(sizeof(szDesc) / sizeof(WCHAR)), wObject);
+
+   if (s_wCmpItem != wObject)
+   {
+      MM_ComputeEquipCmp(wObject);
+   }
+
+   nRows = 0;
+   for (i = 0; i < s_nCmp; i++)
+   {
+      if (s_rgCmp[i].fCan)
+      {
+         nRows++;
+      }
+   }
+
+   //
+   // 放不下就先缩图标，再缩字号
+   //
+   iIconTarget = iRef / 3;
+   for (;;)
+   {
+      int iTotal;
+
+      iLineH = 16 * iScaleText + iScaleText * 4;
+      nDescLines = MM_CountWrappedLinesW(szDesc, iScaleText, iMaxW);
+
+      iTotal = iIconTarget + iMargin / 2 +
+         nDescLines * iLineH + iMargin / 2 +
+         ((nRows > 0) ? ((nRows + 1) * iLineH) : 0);
+
+      if (iTotal <= H - iMargin * 2)
+      {
+         break;
+      }
+      if (iIconTarget > iRef / 6)
+      {
+         iIconTarget -= iRef / 30;
+         if (iIconTarget < iRef / 6)
+         {
+            iIconTarget = iRef / 6;
+         }
+      }
+      else if (iScaleText > 2)
+      {
+         iScaleText--;
+      }
+      else
+      {
+         break;
+      }
+   }
+
+   y = iMargin;
+
+   //
+   // 图标：正在用高清包就用高清图，否则用原版位图按调色板上色
+   //
+   {
+      BYTE buf[4096];
+      const BYTE *p = buf;
+      int iW, iH, iScale, iTarget = iIconTarget;
+
+      if (PAL_MKFReadChunk(buf, sizeof(buf), gpGlobals->g.rgObject[wObject].item.wBitmap,
+         gpGlobals->f.fpBALL) > 0)
+      {
+         SDL_Surface *pHD = VIDEO_HD_PictureForRLE((LPCBITMAPRLE)buf);
+
+         if (p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00)
+         {
+            p += 4;
+         }
+         iW = p[0] | (p[1] << 8);
+         iH = p[2] | (p[3] << 8);
+
+         if (pHD != NULL)
+         {
+            //
+            // 高清图：等比缩到目标框里
+            //
+            int iDrawW = iTarget, iDrawH = iTarget;
+
+            if (pHD->w > 0 && pHD->h > 0)
+            {
+               if (pHD->w >= pHD->h)
+               {
+                  iDrawH = iTarget * pHD->h / pHD->w;
+               }
+               else
+               {
+                  iDrawW = iTarget * pHD->w / pHD->h;
+               }
+            }
+            if (iDrawW < 1) iDrawW = 1;
+            if (iDrawH < 1) iDrawH = 1;
+
+            MM_DrawSurface(pHD, (W - iDrawW) / 2, y, iDrawW, iDrawH);
+            y += iDrawH + iMargin / 2;
+         }
+         else if (iW > 0 && iH > 0 && iW <= 512 && iH <= 512)
+         {
+            iScale = iTarget / ((iW > iH) ? iW : iH);
+            if (iScale < 1) iScale = 1;
+
+            MM_DrawRLE(buf, (W - iW * iScale) / 2, y, iScale);
+            y += iH * iScale + iMargin / 2;
+         }
+      }
+   }
+
+   //
+   // 说明（前面已经拼好、按宽度量过行数）
+   //
+   if (szDesc[0] != L'\0')
+   {
+      y += MM_DrawWrappedTextW(szDesc, iMargin, y, iScaleText, iMaxW, iLineH, 12,
+         rgbaText, rgbaTextShadow) * iLineH;
+   }
+
+   //
+   // 装备对比：每个能装的队员一行，攻击 / 防御 / 仙术 / 身法 各变化多少
+   //
+   if (s_nCmp > 0)
+   {
+      static const int rgLabel[MM_CMP_STATS] =
+      {
+         STATUS_LABEL_ATTACKPOWER, STATUS_LABEL_RESISTANCE, STATUS_LABEL_MAGICPOWER, STATUS_LABEL_DEXTERITY
+      };
+      int iNameW = 0, iColX0, iColW, iRows = 0, j;
+
+      //
+      // 名字占一列，后面四列各放一项属性
+      //
+      for (j = 0; j < s_nCmp; j++)
+      {
+         if (s_rgCmp[j].fCan)
+         {
+            int iW = MM_TextWidthW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[gpGlobals->rgParty[j].wPlayerRole]),
+               iScaleText);
+
+            if (iW > iNameW)
+            {
+               iNameW = iW;
+            }
+         }
+      }
+
+      //
+      // 名字和第一列之间多留些空；四个属性列里，标题和数值都靠列的右缘
+      //
+      iColX0 = iMargin + iNameW + iScaleText * 24;
+      iColW = (W - iMargin - iColX0) / MM_CMP_STATS;
+      if (iColW < 1)
+      {
+         iColW = 1;
+      }
+
+      y += iMargin / 2;
+
+      //
+      // 表头（右对齐）
+      //
+      for (i = 0; i < MM_CMP_STATS; i++)
+      {
+         LPCWSTR pszLabel = PAL_GetWord(rgLabel[i]);
+         int     iRight = iColX0 + (i + 1) * iColW - iScaleText * 4;
+
+         MM_DrawTextW(pszLabel, iRight - MM_TextWidthW(pszLabel, iScaleText), y, iScaleText, rgbaHead, 0);
+      }
+      y += iLineH;
+
+      for (j = 0; j < s_nCmp; j++)
+      {
+         WORD wRole = gpGlobals->rgParty[j].wPlayerRole;
+
+         if (!s_rgCmp[j].fCan)
+         {
+            continue;      // 这个角色装不了，不列
+         }
+
+         MM_DrawTextW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[wRole]), iMargin, y, iScaleText,
+            rgbaText, rgbaTextShadow);
+
+         for (i = 0; i < MM_CMP_STATS; i++)
+         {
+            int    d = s_rgCmp[j].rgDelta[i];
+            Uint32 rgba = (d > 0) ? rgbaUp : ((d < 0) ? rgbaDown : rgbaSame);
+            int    iRight = iColX0 + (i + 1) * iColW - iScaleText * 4;
+
+            if (d > 0)
+            {
+               snprintf(szNum, sizeof(szNum), "+%d", d);
+            }
+            else
+            {
+               snprintf(szNum, sizeof(szNum), "%d", d);
+            }
+
+            //
+            // 数值和表头同一列、都靠右缘
+            //
+            MM_DrawText(iRight - MM_TextWidth(szNum, iScaleText), y, iScaleText, szNum, rgba, rgbaTextShadow);
+         }
+
+         y += iLineH;
+         iRows++;
+      }
+
+      if (iRows == 0)
+      {
+         MM_DrawTextW(L"队伍里没人能装备", iMargin, y, iScaleText, rgbaSame, 0);
+      }
+   }
+}
+
 static VOID
 MM_Render(
    VOID
@@ -1109,6 +2312,8 @@ MINIMAP_Frame(
    qwNow = SDL_GetTicks();
    s_qwLastWalk = qwNow;      // 能走到这一帧：角色可以走
    s_qwHoldUntil = 0;         // 回到走路了，「得到东西」的保留期结束
+   s_fShop = FALSE;           // 商店也结束了
+   s_fShopDrawn = FALSE;
 
    if (!MM_EnsureOpen())
    {
@@ -1181,6 +2386,32 @@ MINIMAP_Tick(
 
    if (!MM_EnsureOpen())
    {
+      return;
+   }
+
+   //
+   // 商店：副屏显示当前选中的道具（图标、名称、说明、价格、拥有数、金钱）
+   //
+   if (s_fShop)
+   {
+      Uint64 qwNow = SDL_GetTicks();
+      int    rgXY[16];
+
+      while (MM_PlatPollTaps(rgXY, 8) > 0)
+      {
+         // 商店里副屏不响应点按，攒着的丢掉
+      }
+
+      if (!s_fShopDrawn || qwNow >= s_qwShopNext)
+      {
+         MM_RenderShop();
+         MM_PlatPresent();
+         s_fShopDrawn = TRUE;
+         s_qwShopNext = qwNow + 500;      // 买了东西之后金钱、拥有数会变，隔一阵重画
+      }
+
+      s_fShown = FALSE;
+      s_fBlank = FALSE;
       return;
    }
 
@@ -1273,6 +2504,42 @@ MINIMAP_Tap(
    {
       MM_Tap(x, y);
    }
+}
+
+VOID
+MINIMAP_ShopItem(
+   WORD           wObjectID,
+   BOOL           fSelling
+)
+{
+   MM_EnsureInit();
+
+   if (wObjectID == 0 || wObjectID >= MAX_OBJECTS)
+   {
+      return;
+   }
+
+   s_fShop = TRUE;
+   s_fShopSell = fSelling;
+
+   if (s_wShopItem != wObjectID || !s_fShopDrawn)
+   {
+      s_wShopItem = wObjectID;
+      s_fShopDrawn = FALSE;      // 换了道具：下一帧重画
+   }
+}
+
+VOID
+MINIMAP_ShopLeave(
+   VOID
+)
+{
+   MM_EnsureInit();
+
+   s_fShop = FALSE;
+   s_fShopDrawn = FALSE;
+   s_wShopItem = 0;
+   s_wCmpItem = 0;      // 下次进商店重新算一遍（队伍装备可能变了）
 }
 
 BOOL
