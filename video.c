@@ -1054,7 +1054,7 @@ VIDEO_RenderCopy(
 
 	SDL_RenderClear(gpRenderer);
 	SDL_RenderCopy(gpRenderer, gpTexture, NULL, NULL);
-	if (gConfig.fUseTouchOverlay)
+	if (gConfig.fUseTouchOverlay && PAL_TouchUIActive())
 	{
 #if SDL_VERSION_ATLEAST(3,0,0)
         SDL_FRect fOverlayRect = { gOverlayRect.x, gOverlayRect.y, gOverlayRect.w, gOverlayRect.h };

@@ -93,6 +93,25 @@ PAL_SetTouchBounds(
    SDL_Rect renderRect
 );
 
+//
+// 触屏菜单钮（右上角）的显示门：只有真的在用触屏时才显示。
+// 有键盘 / 手柄输入的设备（AYN Thor 这类掌机）有实体按键，不需要它；摸到屏幕才显示。
+//
+VOID
+PAL_TouchUINoteTouch(
+   VOID
+);
+
+VOID
+PAL_TouchUINoteHardware(
+   VOID
+);
+
+BOOL
+PAL_TouchUIActive(
+   VOID
+);
+
 VOID
 PAL_RegisterInputFilter(
    void (*init_filter)(),

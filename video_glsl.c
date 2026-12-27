@@ -652,7 +652,7 @@ int VIDEO_RenderTexture(SDL_Renderer * renderer, SDL_Texture * texture, const SD
     
     if( pass == 0 ) {
         GLint HDR = gConfig.fEnableHDR;
-        GLint useTouchOverlay = gConfig.fUseTouchOverlay;
+        GLint useTouchOverlay = gConfig.fUseTouchOverlay && PAL_TouchUIActive();
         glUniform1i(gHDRSlot, HDR);
         glUniform1i(gUseTouchOverlaySlot, useTouchOverlay);
         glUniform1i(gTouchOverlaySlot, touchoverlay_texture_slot);

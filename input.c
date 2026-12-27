@@ -489,6 +489,45 @@ PAL_UpdateKeyboardState(
    }
 }
 
+//
+// 触屏菜单钮（右上角）的显示门（2026-12-27）：
+//   - 开机不显示；摸到屏幕（主屏的触屏事件）才显示；
+//   - 键盘 / 手柄一有输入就收起来：掌机（AYN Thor 这类）有实体按键，菜单钮没用。
+// gConfig.fUseTouchOverlay 还是总开关，这里只管「现在是不是在用触屏」。
+// 鸿蒙 PC 保持原来的判定（没摸过触摸屏不画）。
+//
+static BOOL s_fTouchUI = FALSE;
+
+VOID
+PAL_TouchUINoteTouch(
+   VOID
+)
+{
+   s_fTouchUI = TRUE;
+}
+
+VOID
+PAL_TouchUINoteHardware(
+   VOID
+)
+{
+   s_fTouchUI = FALSE;
+}
+
+BOOL
+PAL_TouchUIActive(
+   VOID
+)
+{
+#if defined(PAL_OHOS_MOUSE) && PAL_OHOS_MOUSE
+   return UTIL_OHOSTouchUI();
+#elif PAL_HAS_TOUCH
+   return s_fTouchUI;
+#else
+   return TRUE;      // 没有触屏的平台：保持原样
+#endif
+}
+
 static VOID
 PAL_KeyboardEventFilter(
 #if SDL_VERSION_ATLEAST(3,0,0)
@@ -1272,7 +1311,7 @@ PAL_ModernTouch(
          g_MT.y0 = g_MT.sy = g_MT.y = e->tfinger.y;
          g_MT.t0 = SDL_GetTicks();
          g_MT.fDrag = g_MT.fTwo = FALSE;
-         g_MT.fMenuBtn = PAL_MTOnMenuButton(vx, vy, 0.0f);
+         g_MT.fMenuBtn = PAL_TouchUIActive() && PAL_MTOnMenuButton(vx, vy, 0.0f);
       }
       else if (g_MT.id2 == 0 && !g_MT.fDrag)
       {
@@ -1593,7 +1632,7 @@ PAL_OHOSMouseEventFilter(
       {
          float vx, vy;
          PAL_MTToView(nx, ny, &vx, &vy);
-         if (UTIL_OHOSTouchUI() && PAL_MTOnMenuButton(vx, vy, 0.0f))
+         if (PAL_TouchUIActive() && PAL_MTOnMenuButton(vx, vy, 0.0f))
             g_InputState.dwKeyPress |= kKeyMenu;
          else if (!PAL_TouchHitTest(vx, vy) && !PAL_ClickMoveTo(vx, vy, FALSE) && !PAL_TouchTargetsShown())
             g_InputState.dwKeyPress |= kKeySearch;
@@ -1699,6 +1738,38 @@ PAL_EventFilter(
 #endif
    PAL_JoystickEventFilter(lpEvent);
    PAL_TouchEventFilter(lpEvent);
+
+   //
+   // 触屏菜单钮的显示门：键盘 / 手柄一有输入就收起来，摸到主屏才显示。
+   // 放在各过滤器之后：这一次点按仍按「按钮没显示」判，从下一次起才显示。
+   //
+   switch (lpEvent->type)
+   {
+   case SDL_KEYDOWN:
+      PAL_TouchUINoteHardware();
+      break;
+
+#if PAL_HAS_JOYSTICKS
+   case SDL_JOYDEVICEADDED:
+   case SDL_JOYBUTTONDOWN:
+   case SDL_JOYHATMOTION:
+   case SDL_JOYAXISMOTION:
+      PAL_TouchUINoteHardware();
+      break;
+
+#if SDL_VERSION_ATLEAST(3,0,0)
+   case SDL_EVENT_GAMEPAD_ADDED:
+   case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+   case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+      PAL_TouchUINoteHardware();
+      break;
+#endif
+#endif
+
+   case SDL_FINGERDOWN:
+      PAL_TouchUINoteTouch();
+      break;
+   }
 
    //
    // All events are handled here; don't put anything to the internal queue
