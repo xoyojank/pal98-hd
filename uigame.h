@@ -97,6 +97,20 @@ PAL_QuitGame(
    VOID
 );
 
+//
+// 快速存档 / 读档（手柄 L1 / R1、键盘 F5 / F9）：直接存 / 读指定槽位，不弹菜单。
+// 读档时那个槽还没有存档就什么都不做。
+//
+VOID
+PAL_QuickSaveGame(
+   int         iSaveSlot
+);
+
+VOID
+PAL_QuickLoadGame(
+   int         iSaveSlot
+);
+
 PAL_C_LINKAGE_END
 
 #endif

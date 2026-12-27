@@ -159,6 +159,7 @@ PAL_GameUpdate(
                BOOL fLink = PAL_ClickMoveOnLink();
                PAL_ClickMoveCancel();       // 踩到剧情、出口、怪物：点击走路到此为止
 #endif
+               MINIMAP_NoteTrigger(wEventObjectID);     // 给东西的对象：从现在起副屏的小地图先留着
                p->wTriggerScript = PAL_RunTriggerScript(p->wTriggerScript, wEventObjectID);
 #if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE
                if (fLink) PAL_ClickMoveResume();   // 路线里的楼梯走完了，接着往目的地走
@@ -558,6 +559,7 @@ PAL_Search(
          //
          // Execute the script
          //
+         MINIMAP_NoteTrigger((WORD)(k + 1));     // 给东西的对象：从现在起副屏的小地图先留着
          p->wTriggerScript = PAL_RunTriggerScript(p->wTriggerScript, k + 1);
 
          //
@@ -1311,6 +1313,20 @@ PAL_StartFrame(
       // Quit Game
       //
       PAL_QuitGame();
+   }
+   else if (g_InputState.dwKeyPress & kKeyQuickSave)
+   {
+      //
+      // 快速存档（手柄 L1 / F5）：第 1 槽
+      //
+      PAL_QuickSaveGame(1);
+   }
+   else if (g_InputState.dwKeyPress & kKeyQuickLoad)
+   {
+      //
+      // 快速读档（手柄 R1 / F9）：第 1 槽
+      //
+      PAL_QuickLoadGame(1);
    }
 }
 

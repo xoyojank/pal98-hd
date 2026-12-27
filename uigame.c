@@ -855,6 +855,93 @@ PAL_SystemMenu(
    return TRUE;
 }
 
+//
+// 快速存 / 读档的提示：左上角一行字，停一下再擦掉
+//
+static VOID
+PAL_QuickHint(
+   LPCWSTR      lpszText
+)
+{
+	LPBOX    lpBox = PAL_CreateSingleLineBox(PAL_XY(6, 6), 8, TRUE);
+
+	PAL_DrawText(lpszText, PAL_XY(18, 16), 0, FALSE, FALSE, FALSE);
+	VIDEO_UpdateScreen(NULL);
+	UTIL_Delay(700);
+
+	if (lpBox != NULL)
+	{
+		PAL_DeleteBox(lpBox);
+		VIDEO_UpdateScreen(NULL);
+	}
+}
+
+VOID
+PAL_QuickSaveGame(
+   int         iSaveSlot
+)
+/*++
+  Purpose:
+
+    快速存档：直接存到 iSaveSlot，不弹菜单（手柄 L1 / 键盘 F5）。存档次数和系统菜单里存盘一样：
+    取 1–5 号存档里最大的次数再加一。存完在左上角给一行「已存档」的提示。
+
+  Parameters:
+
+    [IN]  iSaveSlot - 存档槽。
+
+  Return value:
+
+    None.
+--*/
+{
+	WORD wSavedTimes = 0;
+	int  i;
+
+	for (i = 1; i <= 5; i++)
+	{
+		WORD curSavedTimes = GetSavedTimes(i);
+		if (curSavedTimes > wSavedTimes)
+		{
+			wSavedTimes = curSavedTimes;
+		}
+	}
+
+	gpGlobals->bCurrentSaveSlot = (BYTE)iSaveSlot;
+	PAL_SaveGame(iSaveSlot, wSavedTimes + 1);
+
+	PAL_QuickHint(L"已存档");
+}
+
+VOID
+PAL_QuickLoadGame(
+   int         iSaveSlot
+)
+/*++
+  Purpose:
+
+    快速读档：直接读 iSaveSlot，不弹菜单（手柄 R1 / 键盘 F9）。那个槽还没有存档就只给一行「没有存档」的提示。
+
+  Parameters:
+
+    [IN]  iSaveSlot - 存档槽。
+
+  Return value:
+
+    None.
+--*/
+{
+	if (GetSavedTimes(iSaveSlot) == 0)
+	{
+		PAL_QuickHint(L"没有存档");
+		return;
+	}
+
+	AUDIO_PlayMusic(0, FALSE, 1);
+	PAL_FadeOut(1);
+	PAL_ReloadInNextTick(iSaveSlot);
+}
+
 VOID
 PAL_InGameMagicMenu(
    VOID

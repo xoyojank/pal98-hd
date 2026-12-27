@@ -94,6 +94,12 @@ static BOOL      s_fShown;      // 副屏上现在是地图
 static BOOL      s_fBlank;      // 副屏上现在是黑屏
 
 //
+// 得到物品 / 金钱 / 法术后的提示：脚本停在那儿等按键，没有行走帧，小地图先留着（见 MINIMAP_Hold）
+//
+#define MM_HOLD_MS         15000
+static Uint64    s_qwHoldUntil;
+
+//
 // 平台侧：副屏
 //
 #if defined(__ANDROID__)
@@ -1102,6 +1108,7 @@ MINIMAP_Frame(
 
    qwNow = SDL_GetTicks();
    s_qwLastWalk = qwNow;      // 能走到这一帧：角色可以走
+   s_qwHoldUntil = 0;         // 回到走路了，「得到东西」的保留期结束
 
    if (!MM_EnsureOpen())
    {
@@ -1183,6 +1190,29 @@ MINIMAP_Tick(
    }
 
    //
+   // 得到物品 / 金钱 / 法术后弹出的提示：脚本停在这儿等按键，没有行走帧。小地图先留着，
+   // 除非这中间进了战斗、离开了游戏或者换了场景（那张图已经不是当前场景的了）。
+   // 之前已经黑掉了的（比如开箱子的动画超过 400 毫秒）重新画一帧推上去。
+   //
+   if (SDL_GetTicks() < s_qwHoldUntil && gpGlobals != NULL &&
+      gpGlobals->fInMainGame && !gpGlobals->fInBattle)
+   {
+      LPCPALMAP lpMap = PAL_GetCurrentMap();
+
+      if (lpMap != NULL && lpMap->iMapNum == g_mm.iIdxMap && g_mm.fBaseValid)
+      {
+         if (!s_fShown)
+         {
+            MM_Render();
+            MM_PlatPresent();
+            s_fShown = TRUE;
+            s_fBlank = FALSE;
+         }
+         return;
+      }
+   }
+
+   //
    // 过场、对话、菜单、战斗、切场景：还没轮到玩家行动（或已经不能走），副屏铺黑屏
    //
    s_fShown = FALSE;
@@ -1197,6 +1227,38 @@ MINIMAP_Tick(
    }
    MM_PlatPresent();
    s_fBlank = TRUE;
+}
+
+VOID
+MINIMAP_Hold(
+   VOID
+)
+{
+   MM_EnsureInit();
+
+   s_qwHoldUntil = SDL_GetTicks() + MM_HOLD_MS;
+}
+
+VOID
+MINIMAP_NoteTrigger(
+   WORD           wEventObjectID
+)
+{
+   MM_EnsureInit();
+
+   if (gpGlobals == NULL || gpGlobals->g.lprgEventObject == NULL ||
+      wEventObjectID == 0 || wEventObjectID > gpGlobals->g.nEventObject)
+   {
+      return;
+   }
+
+   //
+   // 给东西的对象（宝物点）：开箱子到弹提示这一整段都不让副屏黑掉
+   //
+   if (MM_Classify(gpGlobals->g.lprgEventObject[wEventObjectID - 1].wTriggerScript) == MM_KIND_ITEM)
+   {
+      s_qwHoldUntil = SDL_GetTicks() + MM_HOLD_MS;
+   }
 }
 
 VOID

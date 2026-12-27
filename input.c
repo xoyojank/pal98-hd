@@ -29,6 +29,13 @@
 volatile PALINPUTSTATE   g_InputState;
 #if PAL_HAS_JOYSTICKS
 static SDL_Joystick     *g_pJoy = NULL;
+#if SDL_VERSION_ATLEAST(3,0,0)
+//
+// 按键映射走 SDL3 的 gamepad 事件（PAL_GamepadEventFilter）。SDL 只给「打开了的 gamepad」
+// 把 joystick 事件翻译成 gamepad 事件，所以这里另开一个 gamepad 句柄。
+//
+static SDL_Gamepad      *g_pGamepad = NULL;
+#endif
 #endif
 
 #if !SDL_VERSION_ATLEAST(2,0,0)
@@ -225,6 +232,16 @@ PAL_DetectJoystick(
 #if SDL_VERSION_ATLEAST(3,0,0)
     int numjoysticks;
     SDL_JoystickID* joysticks = SDL_GetJoysticks(&numjoysticks);
+
+    //
+    // 重新找设备：先把上一次开的 gamepad 句柄放掉（joystick 句柄沿用原来的做法）
+    //
+    if (g_pGamepad != NULL)
+    {
+        SDL_CloseGamepad(g_pGamepad);
+        g_pGamepad = NULL;
+    }
+
     if (numjoysticks > 0 && g_fUseJoystick)
     {
         int i;
@@ -234,6 +251,16 @@ PAL_DetectJoystick(
             if (PAL_IS_VALID_JOYSTICK(SDL_GetJoystickNameForID(instance_id)))
             {
                 g_pJoy = SDL_OpenJoystick(instance_id);
+                //
+                // 按键映射走 gamepad 事件（PAL_GamepadEventFilter）：SDL 只给打开了的 gamepad
+                // 翻译事件，所以这里要再开一个 gamepad 句柄；开不出来就退回 joystick 的老映射。
+                //
+                if (SDL_IsGamepad(instance_id))
+                {
+                    g_pGamepad = SDL_OpenGamepad(instance_id);
+                }
+                UTIL_LogOutput(LOGLEVEL_DEBUG, "PAL_DetectJoystick: pick %s (gamepad=%d, opened=%d)\n",
+                    SDL_GetJoystickNameForID(instance_id), SDL_IsGamepad(instance_id), g_pGamepad != NULL);
                 break;
             }
         }
@@ -595,6 +622,20 @@ PAL_KeyboardEventFilter(
          // 小地图快捷键：N = NPC 点，I = 宝物点，+ / - = 缩放（副屏上有等效的按钮）
          //
       }
+      else if (lpEvent->key.keysym.sym == SDLK_F5)
+      {
+         //
+         // F5：快速存档（手柄 L1 等效）
+         //
+         g_InputState.dwKeyPress |= kKeyQuickSave;
+      }
+      else if (lpEvent->key.keysym.sym == SDLK_F9)
+      {
+         //
+         // F9：快速读档（手柄 R1 等效）
+         //
+         g_InputState.dwKeyPress |= kKeyQuickLoad;
+      }
       else if (lpEvent->key.keysym.sym == SDLK_p)
       {
          VIDEO_SaveScreenshot();
@@ -908,6 +949,13 @@ PAL_JoystickEventFilter(
 
    case SDL_JOYHATMOTION:
    {
+#if SDL_VERSION_ATLEAST(3,0,0)
+       //
+       // 手柄的十字键已经改成功能键（物品 / 装备 / 法术 / 状态），不再管方向；走路用左摇杆。
+       // 只有真的开出了 gamepad（按键走 PAL_GamepadEventFilter）才这样，否则还按原来的方向键走。
+       //
+       if (g_pGamepad != NULL && SDL_IsGamepad(lpEvent->jhat.which)) break;
+#endif
        static int lastKeyMask = 0;
        int newKeyMask = 0;
 
@@ -943,6 +991,9 @@ PAL_JoystickEventFilter(
       //
       // Pressed the joystick button
       //
+#if SDL_VERSION_ATLEAST(3,0,0)
+      if (g_pGamepad != NULL && SDL_IsGamepad(lpEvent->jbutton.which)) break;    // 手柄按键由 PAL_GamepadEventFilter 按键位管
+#endif
       switch (lpEvent->jbutton.button & 1)
       {
       case 0:
@@ -957,6 +1008,66 @@ PAL_JoystickEventFilter(
    }
 #endif
 }
+
+#if PAL_HAS_JOYSTICKS && SDL_VERSION_ATLEAST(3,0,0) && !(defined(PAL_OHOS_PAD) && PAL_OHOS_PAD)
+//
+// 手柄（SDL3 gamepad 事件，2026-12-27）：
+//   左摇杆 = 走路；十字键 = 物品（上）/ 装备（下）/ 法术（左）/ 状态（右），不再管方向
+//   A = 确认 / 调查，B = 返回 / 菜单，START / SELECT = 菜单
+//   X = 战斗中重复上次，Y = 自动战斗，L2 / R2 = 列表翻页
+//   L1 = 快速存档（第 1 槽），R1 = 快速读档（第 1 槽）
+//
+static VOID
+PAL_GamepadEventFilter(
+   const SDL_Event       *lpEvent
+)
+{
+   static BOOL fL2 = FALSE, fR2 = FALSE;
+
+   switch (lpEvent->type)
+   {
+   case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+      switch (lpEvent->gbutton.button)
+      {
+      case SDL_GAMEPAD_BUTTON_DPAD_UP:        g_InputState.dwKeyPress |= kKeyUseItem;    break;   // 上 = 物品（E）
+      case SDL_GAMEPAD_BUTTON_DPAD_DOWN:      g_InputState.dwKeyPress |= kKeyThrowItem;  break;   // 下 = 装备（W）
+      case SDL_GAMEPAD_BUTTON_DPAD_LEFT:      g_InputState.dwKeyPress |= kKeyForce;      break;   // 左 = 法术（F）
+      case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:     g_InputState.dwKeyPress |= kKeyStatus;     break;   // 右 = 状态（S）
+      case SDL_GAMEPAD_BUTTON_SOUTH:          g_InputState.dwKeyPress |= kKeySearch;     break;   // A
+      case SDL_GAMEPAD_BUTTON_EAST:           g_InputState.dwKeyPress |= kKeyMenu;       break;   // B
+      case SDL_GAMEPAD_BUTTON_START:          g_InputState.dwKeyPress |= kKeyMenu;       break;
+      case SDL_GAMEPAD_BUTTON_BACK:           g_InputState.dwKeyPress |= kKeyMenu;       break;
+      case SDL_GAMEPAD_BUTTON_WEST:           g_InputState.dwKeyPress |= kKeyRepeat;     break;   // X：战斗中重复上次
+      case SDL_GAMEPAD_BUTTON_NORTH:          g_InputState.dwKeyPress |= kKeyAuto;       break;   // Y：自动战斗
+      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:  g_InputState.dwKeyPress |= kKeyQuickSave;  break;   // L1
+      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: g_InputState.dwKeyPress |= kKeyQuickLoad;  break;   // R1
+      default:
+         break;
+      }
+      break;
+
+   case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+      //
+      // 扳机是轴：过了一半算按下，按下的那一下发一次翻页
+      //
+      if (lpEvent->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER)
+      {
+         BOOL fDown = (lpEvent->gaxis.value > 16000);
+
+         if (fDown && !fL2) g_InputState.dwKeyPress |= kKeyPgUp;
+         fL2 = fDown;
+      }
+      else if (lpEvent->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
+      {
+         BOOL fDown = (lpEvent->gaxis.value > 16000);
+
+         if (fDown && !fR2) g_InputState.dwKeyPress |= kKeyPgDn;
+         fR2 = fDown;
+      }
+      break;
+   }
+}
+#endif
 
 #if PAL_HAS_JOYSTICKS
 
@@ -1737,6 +1848,9 @@ PAL_EventFilter(
    PAL_OHOSMouseEventFilter(lpEvent);
 #endif
    PAL_JoystickEventFilter(lpEvent);
+#if PAL_HAS_JOYSTICKS && SDL_VERSION_ATLEAST(3,0,0) && !(defined(PAL_OHOS_PAD) && PAL_OHOS_PAD)
+   PAL_GamepadEventFilter(lpEvent);
+#endif
    PAL_TouchEventFilter(lpEvent);
 
    //
@@ -1827,6 +1941,12 @@ PAL_InitInput(
    // MUST FOR PLATFORMS THAT DOES NOT SUPPORT JOYSTICKS HOTPLUG
    //
 #if PAL_HAS_JOYSTICKS
+#if SDL_VERSION_ATLEAST(3,0,0)
+   //
+   // 手柄按键按 gamepad 键位映射（见 PAL_GamepadEventFilter），要有 gamepad 子系统才收得到这些事件
+   //
+   SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+#endif
    PAL_DetectJoystick();
 #endif
 
@@ -1861,6 +1981,13 @@ PAL_ShutdownInput(
 #endif
 
 #if PAL_HAS_JOYSTICKS
+#if SDL_VERSION_ATLEAST(3,0,0)
+   if (g_pGamepad != NULL)
+   {
+      SDL_CloseGamepad(g_pGamepad);
+      g_pGamepad = NULL;
+   }
+#endif
    if (g_pJoy != NULL)
    {
       SDL_JoystickClose(g_pJoy);

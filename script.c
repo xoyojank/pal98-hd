@@ -23,6 +23,7 @@
 //
 
 #include "main.h"
+#include "minimap.h"
 
 BOOL            g_fScriptSuccess = TRUE;
 static int      g_iCurEquipPart = -1;
@@ -963,6 +964,10 @@ PAL_InterpretInstruction(
       else
       {
          gpGlobals->dwCash += (SHORT)(pScript->rgwOperand[0]);
+         if ((SHORT)(pScript->rgwOperand[0]) > 0)
+         {
+            MINIMAP_Hold();      // 得到钱：后面弹提示时副屏的小地图先留着
+         }
       }
       break;
 
@@ -971,6 +976,7 @@ PAL_InterpretInstruction(
       // Add item to inventory
       //
       PAL_AddItemToInventory(pScript->rgwOperand[0], (SHORT)(pScript->rgwOperand[1]));
+      MINIMAP_Hold();         // 得到物品：后面弹提示时副屏的小地图先留着
       break;
 
    case 0x0020:
@@ -1826,6 +1832,7 @@ PAL_InterpretInstruction(
          i--;
       }
       PAL_AddMagic(i, pScript->rgwOperand[0]);
+      MINIMAP_Hold();         // 学到法术：后面弹提示时副屏的小地图先留着
       break;
 
    case 0x0056:
