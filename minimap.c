@@ -86,15 +86,17 @@ static int       s_nNpc, s_nItem;
 static int       s_clipX0, s_clipY0, s_clipX1, s_clipY1;
 
 //
-// 只在角色能走的时候显示地图：MINIMAP_Frame 每次记下时刻，MINIMAP_Tick 发现太久没有新的行走帧就清掉。
-// 进了游戏但还没轮到玩家行动（过场、对话）时，副屏先铺一张黑屏，等有行走帧再画地图。
+// 角色在动的时候显示地图：MINIMAP_Frame（玩家自己走）/ MINIMAP_ScriptMove（脚本带着走）每次记下时刻，
+// MINIMAP_Tick 发现太久没有新的移动帧就清掉。
+// 进了游戏但还没轮到玩家行动（过场、对话）时，副屏先铺一张黑屏，等有移动帧再画地图。
 //
 static Uint64    s_qwLastWalk;
 static BOOL      s_fShown;      // 副屏上现在是地图
 static BOOL      s_fBlank;      // 副屏上现在是黑屏
 
 //
-// 得到物品 / 金钱 / 法术后的提示：脚本停在那儿等按键，没有行走帧，小地图先留着（见 MINIMAP_Hold）
+// 得到物品 / 金钱 / 法术后的提示、切场景（楼梯 / 传送门）：脚本停在那儿等按键或者正在换图，
+// 没有移动帧，小地图先留着（见 MINIMAP_Hold）
 //
 #define MM_HOLD_MS         15000
 static Uint64    s_qwHoldUntil;
@@ -2956,28 +2958,21 @@ MM_Tap(
    }
 }
 
-VOID
-MINIMAP_Frame(
+static VOID
+MM_Update(
    VOID
 )
+/*++
+  Purpose:
+
+    按当前地图 / 视口 / 调色板把一帧小地图送到副屏（有节流）。不管「角色能不能走」的状态。
+
+--*/
 {
    LPCPALMAP      lpMap;
    Uint64         qwNow;
    int            i, n;
    int            rgXY[16];
-
-   MM_EnsureInit();
-
-   if (gpGlobals == NULL)
-   {
-      return;
-   }
-
-   qwNow = SDL_GetTicks();
-   s_qwLastWalk = qwNow;      // 能走到这一帧：角色可以走
-   s_qwHoldUntil = 0;         // 回到走路了，「得到东西」的保留期结束
-   s_fShop = FALSE;           // 商店也结束了
-   s_fShopDrawn = FALSE;
 
    if (!MM_EnsureOpen())
    {
@@ -3003,6 +2998,8 @@ MINIMAP_Frame(
    {
       MM_BuildIndex(lpMap);
    }
+
+   qwNow = SDL_GetTicks();
 
    if (!g_mm.fBaseValid)
    {
@@ -3037,6 +3034,47 @@ MINIMAP_Frame(
    MM_PlatPresent();
    s_fShown = TRUE;
    s_fBlank = FALSE;
+}
+
+VOID
+MINIMAP_Frame(
+   VOID
+)
+{
+   MM_EnsureInit();
+
+   if (gpGlobals == NULL)
+   {
+      return;
+   }
+
+   s_qwLastWalk = SDL_GetTicks();      // 能走到这一帧：角色可以走
+   s_qwHoldUntil = 0;         // 回到走路了，「得到东西」的保留期结束
+   s_fShop = FALSE;           // 商店也结束了
+   s_fShopDrawn = FALSE;
+
+   MM_Update();
+}
+
+VOID
+MINIMAP_ScriptMove(
+   VOID
+)
+{
+   MM_EnsureInit();
+
+   if (gpGlobals == NULL)
+   {
+      return;
+   }
+
+   //
+   // 角色被脚本带着走（浮萍漂动、骑乘、自动行走、上下楼梯）：和玩家自己走一样，
+   // 这一帧小地图要跟着更新。不碰「得到东西」的保留期（切场景的保留期由 0x59 另设）。
+   //
+   s_qwLastWalk = SDL_GetTicks();
+
+   MM_Update();
 }
 
 VOID
@@ -3113,8 +3151,8 @@ MINIMAP_Tick(
    }
 
    //
-   // 得到物品 / 金钱 / 法术后弹出的提示：脚本停在这儿等按键，没有行走帧。小地图先留着，
-   // 除非这中间进了战斗、离开了游戏或者换了场景（那张图已经不是当前场景的了）。
+   // 得到物品 / 金钱 / 法术后弹出的提示、切场景（楼梯 / 传送门 / 剧情切图）：脚本停在这儿等按键
+   // 或者正在换图、淡入淡出，没有行走帧。小地图先留着；换了场景就把底图换成新地图的。
    // 之前已经黑掉了的（比如开箱子的动画超过 400 毫秒）重新画一帧推上去。
    //
    if (SDL_GetTicks() < s_qwHoldUntil && gpGlobals != NULL &&
@@ -3122,16 +3160,31 @@ MINIMAP_Tick(
    {
       LPCPALMAP lpMap = PAL_GetCurrentMap();
 
-      if (lpMap != NULL && lpMap->iMapNum == g_mm.iIdxMap && g_mm.fBaseValid)
+      if (lpMap != NULL)
       {
-         if (!s_fShown)
+         BOOL fRedraw = !s_fShown;
+
+         if (lpMap->iMapNum != g_mm.iIdxMap)
          {
-            MM_Render();
-            MM_PlatPresent();
-            s_fShown = TRUE;
-            s_fBlank = FALSE;
+            MM_BuildIndex(lpMap);
+            fRedraw = TRUE;
          }
-         return;
+         if (!g_mm.fBaseValid)
+         {
+            MM_BuildBase();
+         }
+
+         if (g_mm.fBaseValid)
+         {
+            if (fRedraw)
+            {
+               MM_Render();
+               MM_PlatPresent();
+               s_fShown = TRUE;
+               s_fBlank = FALSE;
+            }
+            return;
+         }
       }
    }
 

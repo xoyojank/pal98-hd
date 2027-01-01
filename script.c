@@ -191,6 +191,7 @@ PAL_PartyWalkTo(
       PAL_UpdatePartyGestures(TRUE);
       PAL_GameUpdate(FALSE);
       PAL_ShowScene();
+      MINIMAP_ScriptMove();      // 被脚本带着走：副屏小地图照常跟着更新
 
       xOffset = x * 32 + h * 16 - PAL_X(gpGlobals->viewport) - PAL_X(gpGlobals->partyoffset);
       yOffset = y * 16 + h * 8 - PAL_Y(gpGlobals->viewport) - PAL_Y(gpGlobals->partyoffset);
@@ -299,6 +300,7 @@ PAL_PartyRideEventObject(
 
       PAL_GameUpdate(FALSE);
       PAL_ShowScene();
+      MINIMAP_ScriptMove();      // 骑乘 / 浮萍漂动：副屏小地图照常跟着更新
 
       xOffset = x * 32 + h * 16 - PAL_X(gpGlobals->viewport) - PAL_X(gpGlobals->partyoffset);
       yOffset = y * 16 + h * 8 - PAL_Y(gpGlobals->viewport) - PAL_Y(gpGlobals->partyoffset);
@@ -1887,6 +1889,7 @@ PAL_InterpretInstruction(
          PAL_SetLoadFlags(kLoadScene);
          gpGlobals->fEnteringScene = TRUE;
          gpGlobals->wLayer = 0;
+         MINIMAP_Hold();      // 换图 / 淡入淡出期间副屏的小地图先留着，加载完换成新地图
       }
       break;
 
