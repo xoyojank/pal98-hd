@@ -1071,6 +1071,16 @@ PAL_GamepadEventFilter(
 
 #if PAL_HAS_JOYSTICKS
 
+//
+// 摇杆在菜单里发方向键的节奏：
+//   · 拨一下只动一格：方向要稳定一小会儿才算数，且两次移动之间至少隔 JOY_KEY_REPEAT_MS，
+//     斜推时先越线的那个轴、推的过程中抖动、松手回弹都不会让一次拨动跳两三个位置；
+//   · 推住不放也能连续移动：第一次发键后过 JOY_KEY_REPEAT_DELAY 开始，按 JOY_KEY_REPEAT_MS 连发。
+//
+#define JOY_KEY_DEBOUNCE_MS    40       // 方向稳定这么久才算数
+#define JOY_KEY_REPEAT_DELAY   400      // 推住后多久开始连续发键
+#define JOY_KEY_REPEAT_MS      120      // 两次移动（连发）的最小间隔
+
 static VOID
 PAL_UpdateJoyStickState(
 VOID
@@ -1091,7 +1101,12 @@ VOID
  --*/
 {
    static PALDIRECTION lastAxisDir = kDirUnknown;
-   int newDir = kDirUnknown;
+   static PALDIRECTION keyDir = kDirUnknown;      // 已经为哪个方向发过方向键（菜单用）
+   static Uint64 qwDirChange = 0;                 // 当前方向从什么时候开始
+   static Uint64 qwLastKey = 0;                   // 上一次发方向键的时刻
+   static Uint64 qwRepeatAt = 0;                  // 推住不放时下一次连发的时刻
+   PALDIRECTION newDir = kDirUnknown;
+   Uint64 qwNow = SDL_GetTicks();
 
    static const int dirToKey[] = {
       [kDirEast] = kKeyRight,
@@ -1121,17 +1136,49 @@ VOID
       if (lastAxisDir != kDirUnknown) {
          g_InputState.dwKeyPress &= ~dirToKey[lastAxisDir];
       }
-      if (newDir != kDirUnknown) {
-         g_InputState.dwKeyPress |= dirToKey[newDir];
-      }
       g_InputState.prevdir = g_InputState.dir;
       g_InputState.dir = newDir;
       lastAxisDir = newDir;
+      qwDirChange = qwNow;
+      keyDir = kDirUnknown;      // 方向变了：这个方向还没发过键
    }
-   // Uncomment to enable joystick hold-to-scroll in menus.
-   //else if (newDir != kDirUnknown) {
-   //   g_InputState.dwKeyPress |= dirToKey[newDir];
-   //}
+
+   if (newDir == kDirUnknown)
+   {
+      return;
+   }
+
+   //
+   // 先等方向稳定，再要求离上一次移动够一个间隔
+   //
+   if (qwNow < qwDirChange + JOY_KEY_DEBOUNCE_MS)
+   {
+      return;
+   }
+   if (qwNow < qwLastKey + JOY_KEY_REPEAT_MS)
+   {
+      return;
+   }
+
+   if (keyDir != newDir)
+   {
+      //
+      // 新推的方向：发一次，推住不放的话过起始延迟后开始连发
+      //
+      keyDir = newDir;
+      qwRepeatAt = qwNow + JOY_KEY_REPEAT_DELAY;
+   }
+   else if (qwNow < qwRepeatAt)
+   {
+      return;
+   }
+   else
+   {
+      qwRepeatAt = qwNow + JOY_KEY_REPEAT_MS;
+   }
+
+   g_InputState.dwKeyPress |= dirToKey[newDir];
+   qwLastKey = qwNow;
 }
 
 #endif
@@ -2076,8 +2123,10 @@ PAL_ProcessEvent(
 #endif
    PAL_UpdateKeyboardState();
 #if PAL_HAS_JOYSTICKS
-   if(g_InputState.joystickNeedUpdate)
-      PAL_UpdateJoyStickState();
+   //
+   // 每帧都调：推住摇杆不放时靠里面的计时器连续发方向键
+   //
+   PAL_UpdateJoyStickState();
 #endif
 #if PAL_HAS_TOUCH
    PAL_TouchRepeatCheck();
