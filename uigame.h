@@ -111,6 +111,20 @@ PAL_QuickLoadGame(
    int         iSaveSlot
 );
 
+//
+// 切换地图自动存档：每帧检查（PAL_StartFrame），场景或地图号变了就自动存到 5 号槽。
+// 新游戏 / 读档初始化时调 PAL_AutoSaveReset，刚进游戏的那张图不算切换。
+//
+VOID
+PAL_AutoSaveReset(
+   VOID
+);
+
+VOID
+PAL_AutoSaveOnMapChange(
+   VOID
+);
+
 PAL_C_LINKAGE_END
 
 #endif

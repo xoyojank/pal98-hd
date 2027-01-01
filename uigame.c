@@ -914,6 +914,74 @@ PAL_QuickSaveGame(
 	PAL_QuickHint(L"已存档");
 }
 
+//
+// 切换地图时自动存到 5 号槽（2027-01-01）：重装 APK / 进程被杀也不丢进度。
+// PAL_AutoSaveOnMapChange 由 PAL_StartFrame 每帧调用，发现场景或地图号变了就存一次；
+// PAL_AutoSaveReset 在初始化游戏数据（新游戏 / 读档）时调用，刚进游戏的那张图不算切换。
+//
+#define AUTO_SAVE_SLOT   5
+
+static int  s_iAutoSaveMap = -1;
+static WORD s_wAutoSaveScene = 0;
+
+VOID
+PAL_AutoSaveReset(
+   VOID
+)
+{
+	s_iAutoSaveMap = -1;
+	s_wAutoSaveScene = 0;
+}
+
+VOID
+PAL_AutoSaveOnMapChange(
+   VOID
+)
+{
+	LPCPALMAP lpMap;
+	WORD      wSavedTimes = 0;
+	int       i;
+
+	if (gpGlobals == NULL || !gpGlobals->fInMainGame || gpGlobals->fInBattle)
+	{
+		return;
+	}
+
+	lpMap = PAL_GetCurrentMap();
+	if (lpMap == NULL)
+	{
+		return;
+	}
+
+	if (s_iAutoSaveMap == -1)
+	{
+		//
+		// 刚进游戏 / 刚读档：记下当前场景和地图，不当成切换
+		//
+		s_iAutoSaveMap = lpMap->iMapNum;
+		s_wAutoSaveScene = gpGlobals->wNumScene;
+		return;
+	}
+
+	if (s_iAutoSaveMap == lpMap->iMapNum && s_wAutoSaveScene == gpGlobals->wNumScene)
+	{
+		return;
+	}
+
+	s_iAutoSaveMap = lpMap->iMapNum;
+	s_wAutoSaveScene = gpGlobals->wNumScene;
+
+	for (i = 1; i <= 5; i++)
+	{
+		WORD curSavedTimes = GetSavedTimes(i);
+		if (curSavedTimes > wSavedTimes)
+		{
+			wSavedTimes = curSavedTimes;
+		}
+	}
+	PAL_SaveGame(AUTO_SAVE_SLOT, wSavedTimes + 1);
+}
+
 VOID
 PAL_QuickLoadGame(
    int         iSaveSlot

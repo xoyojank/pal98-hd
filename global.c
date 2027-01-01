@@ -953,6 +953,8 @@ PAL_InitGameData(
    memset(gpGlobals->rgPlayerStatus, 0, sizeof(gpGlobals->rgPlayerStatus));
 
    PAL_UpdateEquipments();
+
+   PAL_AutoSaveReset();      // 新游戏 / 读档开始的这张图不算「切换地图」
 }
 
 INT

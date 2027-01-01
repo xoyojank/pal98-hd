@@ -1261,6 +1261,11 @@ PAL_StartFrame(
    PAL_ShowScene();
 
    //
+   // 切换地图自动存档：场景 / 地图号变了就存到 5 号槽
+   //
+   PAL_AutoSaveOnMapChange();
+
+   //
    // 小地图（副屏）：有自己的节流，没有副屏时什么都不做
    //
    MINIMAP_Frame();
