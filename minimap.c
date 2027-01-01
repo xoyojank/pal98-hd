@@ -1990,8 +1990,10 @@ MM_DrawTag(
 //
 // 行动顺序：谁先动。
 //   · 执行阶段：直接读游戏排好的 g_Battle.ActionQueue——已经动过的灰掉，正在动的高亮；
+//     阵亡的单位（敌人 wObjectID==0，或我方体力为 0 且无傀儡）不进队列，后面的人立刻补位，
+//     不会留下空位把高亮挤歪；
 //   · 选指令阶段：队列还没排，按身法估一个顺序（算法和 fight.c 里排队的一样：敌人
-//     (等级 + 6) * 3 + 身法；我方 PAL_GetPlayerDexterity，加速时 ×3）。
+//     (等级 + 6) * 3 + 身法；我方 PAL_GetPlayerDexterity，加速时 ×3）。已阵亡的单位同样不显示。
 // 修订版战斗（!PAL_CLASSIC）没有 ActionQueue，按蓄满时间 flTimeMeter 排。
 //
 #define MM_ORDER_MAX 16
@@ -2018,14 +2020,46 @@ MM_BuildOrder(
    {
       for (i = 0; i < MAX_ACTIONQUEUE_ITEMS && n < iMax; i++)
       {
+         WORD wIndex = g_Battle.ActionQueue[i].wIndex;
+
          if (g_Battle.ActionQueue[i].wDexterity == 0xFFFF ||
-            g_Battle.ActionQueue[i].wIndex == 0xFFFF)
+            wIndex == 0xFFFF)
          {
             continue;
          }
 
+         //
+         // 回合中途阵亡的单位：引擎执行到它时什么都不做直接跳过，
+         // 行动条上也要立刻去掉，后面的单位向前补位，高亮跟着队列走。
+         //
+         if (g_Battle.ActionQueue[i].fIsEnemy)
+         {
+            if (wIndex > g_Battle.wMaxEnemyIndex ||
+               g_Battle.rgEnemy[wIndex].wObjectID == 0)
+            {
+               continue;
+            }
+         }
+         else
+         {
+            WORD wRole;
+
+            if (wIndex > gpGlobals->wMaxPartyMemberIndex)
+            {
+               continue;
+            }
+
+            wRole = gpGlobals->rgParty[wIndex].wPlayerRole;
+
+            if (gpGlobals->g.PlayerRoles.rgwHP[wRole] == 0 &&
+               gpGlobals->rgPlayerStatus[wRole][kStatusPuppet] == 0)
+            {
+               continue;
+            }
+         }
+
          rg[n].fEnemy = g_Battle.ActionQueue[i].fIsEnemy;
-         rg[n].wIndex = g_Battle.ActionQueue[i].wIndex;
+         rg[n].wIndex = wIndex;
          rg[n].fSecond = g_Battle.ActionQueue[i].fIsSecond;
          rg[n].fDone = (i < g_Battle.iCurAction);
          rg[n].fNow = (i == g_Battle.iCurAction);
@@ -2066,6 +2100,12 @@ MM_BuildOrder(
       for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex && n < iMax; i++)
       {
          WORD wRole = gpGlobals->rgParty[i].wPlayerRole;
+
+         if (gpGlobals->g.PlayerRoles.rgwHP[wRole] == 0 &&
+            gpGlobals->rgPlayerStatus[wRole][kStatusPuppet] == 0)
+         {
+            continue;
+         }
 
          rg[n].fEnemy = FALSE;
          rg[n].wIndex = (WORD)i;
