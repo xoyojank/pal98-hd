@@ -1012,7 +1012,7 @@ PAL_JoystickEventFilter(
 #if PAL_HAS_JOYSTICKS && SDL_VERSION_ATLEAST(3,0,0) && !(defined(PAL_OHOS_PAD) && PAL_OHOS_PAD)
 //
 // 手柄（SDL3 gamepad 事件，2026-12-27）：
-//   左摇杆 = 走路；十字键 = 物品（上）/ 装备（下）/ 法术（左）/ 状态（右），不再管方向
+//   左摇杆 = 走路；十字键 = 装备（上，战斗中为投掷）/ 道具（下）/ 法术（左）/ 状态（右），不再管方向
 //   A = 确认 / 调查，B = 返回 / 菜单，START / SELECT = 菜单
 //   X = 战斗中重复上次，Y = 自动战斗，L2 / R2 = 列表翻页
 //   L1 = 快速存档（第 1 槽），R1 = 快速读档（第 1 槽）
@@ -1029,8 +1029,8 @@ PAL_GamepadEventFilter(
    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
       switch (lpEvent->gbutton.button)
       {
-      case SDL_GAMEPAD_BUTTON_DPAD_UP:        g_InputState.dwKeyPress |= kKeyUseItem;    break;   // 上 = 物品（E）
-      case SDL_GAMEPAD_BUTTON_DPAD_DOWN:      g_InputState.dwKeyPress |= kKeyThrowItem;  break;   // 下 = 装备（W）
+      case SDL_GAMEPAD_BUTTON_DPAD_UP:        g_InputState.dwKeyPress |= kKeyThrowItem;  break;   // 上 = 装备（W；战斗中为投掷）
+      case SDL_GAMEPAD_BUTTON_DPAD_DOWN:      g_InputState.dwKeyPress |= kKeyUseItem;    break;   // 下 = 道具（E；战斗中为使用）
       case SDL_GAMEPAD_BUTTON_DPAD_LEFT:      g_InputState.dwKeyPress |= kKeyForce;      break;   // 左 = 法术（F）
       case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:     g_InputState.dwKeyPress |= kKeyStatus;     break;   // 右 = 状态（S）
       case SDL_GAMEPAD_BUTTON_SOUTH:          g_InputState.dwKeyPress |= kKeySearch;     break;   // A
