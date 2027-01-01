@@ -21,7 +21,6 @@
 
 #include "main.h"
 
-static INT g_iModernRow = 0;   // 现代面板当前选中的行（MODERNROW）
 #include "fight.h"
 
 extern WORD g_rgPlayerPos[3][3][2];
@@ -1078,54 +1077,65 @@ PAL_BattleUIUpdate(
 
    case kBattleUISelectMove:
       //
+      // 选哪个指令：原版是按住方向键（上攻击 / 下其他 / 左仙术 / 右合击），高清界面也照旧
+      //
+      if (g_Battle.UI.MenuState == kBattleMenuMain)
+      {
+         if (g_InputState.dir == kDirNorth)
+         {
+            g_Battle.UI.wSelectedAction = 0;
+         }
+         else if (g_InputState.dir == kDirSouth)
+         {
+            g_Battle.UI.wSelectedAction = 3;
+         }
+         else if (g_InputState.dir == kDirWest)
+         {
+            if (PAL_BattleUIIsActionValid(kBattleUIActionMagic))
+            {
+               g_Battle.UI.wSelectedAction = 1;
+            }
+         }
+         else if (g_InputState.dir == kDirEast)
+         {
+            if (PAL_BattleUIIsActionValid(kBattleUIActionCoopMagic))
+            {
+               g_Battle.UI.wSelectedAction = 2;
+            }
+         }
+      }
+
+      if (!PAL_BattleUIIsActionValid(rgItems[g_Battle.UI.wSelectedAction].action))
+      {
+         g_Battle.UI.wSelectedAction = 0;
+      }
+
+      //
       // Draw the icons
       //
       if (PAL_ModernUI())
       {
          //
-         // 现代面板：竖排指令列表（uibattle_modern.c）。原版 0–2 号动作（攻击/仙术/合击）照旧放在
-         // wSelectedAction 里，下面原版的确认处理直接沿用；道具/防御/逃跑/其他另行处理。
+         // 高清界面层画原版那四个菱形排布的图标（uibattle_modern.c）：选中的原色、没选的压暗、不可用的更暗。
+         // 触屏点中哪个图标就选哪个（鼠标移过只换高亮）。
          //
-         BOOL rgfValid[kModernRowCount] = { TRUE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE };
-         rgfValid[kModernRowMagic] = PAL_BattleUIIsActionValid(kBattleUIActionMagic);
-         rgfValid[kModernRowCoop] = PAL_BattleUIIsActionValid(kBattleUIActionCoopMagic);
-         g_iModernRow = PAL_ModernBattleMenu(rgfValid, rgfValid[kModernRowCoop],
+         BOOL rgfValid[4];
+         int  iTouch;
+
+         for (i = 0; i < 4; i++)
+         {
+            rgfValid[i] = PAL_BattleUIIsActionValid(rgItems[i].action);
+         }
+         iTouch = PAL_ModernBattleIcons(rgfValid, g_Battle.UI.wSelectedAction,
             g_Battle.UI.MenuState == kBattleMenuMain);
-         g_Battle.UI.wSelectedAction = (g_iModernRow <= kModernRowCoop) ? (WORD)g_iModernRow : 0;
+         if (iTouch >= 0 && iTouch < 4 && rgfValid[iTouch])
+         {
+            g_Battle.UI.wSelectedAction = (WORD)iTouch;
+            if (PAL_TouchKey()) g_InputState.dwKeyPress |= kKeySearch;
+         }
       }
       else
       {
-         if (g_Battle.UI.MenuState == kBattleMenuMain)
-         {
-            if (g_InputState.dir == kDirNorth)
-            {
-               g_Battle.UI.wSelectedAction = 0;
-            }
-            else if (g_InputState.dir == kDirSouth)
-            {
-               g_Battle.UI.wSelectedAction = 3;
-            }
-            else if (g_InputState.dir == kDirWest)
-            {
-               if (PAL_BattleUIIsActionValid(kBattleUIActionMagic))
-               {
-                  g_Battle.UI.wSelectedAction = 1;
-               }
-            }
-            else if (g_InputState.dir == kDirEast)
-            {
-               if (PAL_BattleUIIsActionValid(kBattleUIActionCoopMagic))
-               {
-                  g_Battle.UI.wSelectedAction = 2;
-               }
-            }
-         }
-
-         if (!PAL_BattleUIIsActionValid(rgItems[g_Battle.UI.wSelectedAction].action))
-         {
-            g_Battle.UI.wSelectedAction = 0;
-         }
-
          for (i = 0; i < 4; i++)
          {
             if (g_Battle.UI.wSelectedAction == i)
@@ -1150,30 +1160,7 @@ PAL_BattleUIUpdate(
          switch (g_Battle.UI.MenuState)
          {
          case kBattleMenuMain:
-            if ((g_InputState.dwKeyPress & kKeySearch) && PAL_ModernUI() && g_iModernRow > kModernRowCoop)
-            {
-               switch (g_iModernRow)
-               {
-               case kModernRowItem:
-                  g_Battle.UI.MenuState = kBattleMenuMiscItemSubMenu;
-                  break;
-
-               case kModernRowDefend:
-                  g_Battle.UI.wActionType = kBattleActionDefend;
-                  PAL_BattleCommitAction(FALSE);
-                  break;
-
-               case kModernRowFlee:
-                  g_Battle.UI.wActionType = kBattleActionFlee;
-                  PAL_BattleCommitAction(FALSE);
-                  break;
-
-               default:
-                  g_Battle.UI.MenuState = kBattleMenuMisc;
-                  break;
-               }
-            }
-            else if (g_InputState.dwKeyPress & kKeySearch)
+            if (g_InputState.dwKeyPress & kKeySearch)
             {
                switch (g_Battle.UI.wSelectedAction)
                {
@@ -1664,12 +1651,27 @@ PAL_BattleUIUpdate(
       }
 #endif
 
-      for (i = 0; i < 4; i++)
+      if (PAL_ModernUI())
       {
-         PAL_RLEBlitMonoColor(PAL_SpriteGetFrame(gpSpriteUI, rgItems[i].iSpriteNum),
-            gpScreen, rgItems[i].pos, 0, -4);
-      }
+         //
+         // 高清界面层：选目标时四个指令图标都压暗（原版是单色压暗画进原版层）
+         //
+         BOOL rgfValid[4];
 
+         for (i = 0; i < 4; i++)
+         {
+            rgfValid[i] = PAL_BattleUIIsActionValid(rgItems[i].action);
+         }
+         PAL_ModernBattleIcons(rgfValid, -1, FALSE);
+      }
+      else
+      {
+         for (i = 0; i < 4; i++)
+         {
+            PAL_RLEBlitMonoColor(PAL_SpriteGetFrame(gpSpriteUI, rgItems[i].iSpriteNum),
+               gpScreen, rgItems[i].pos, 0, -4);
+         }
+      }
 
       j = SPRITENUM_BATTLE_ARROW_SELECTEDPLAYER;
       if (s_iFrame & 1)

@@ -2,15 +2,16 @@
 //
 // uibattle_modern.c：现代风格战斗面板（SDLPAL_MODERN_UI=1 且高清层可用时打开；否则完全是原版界面）。
 //
-// 只改「怎么画、怎么选」，指令与战斗逻辑全用原版：
-//   左下竖排指令列表：攻击 / 仙术 / 合击（能用时才出现）/ 道具 / 防御 / 逃跑 / 其他，上下键选择；
-//   道具 → 原版「使用 / 投掷」子菜单；其他 → 原版杂项菜单（围攻、状态等）。原版各快捷键照旧可用。
+// 只改「怎么画」，指令与战斗逻辑全用原版：
+//   战斗指令：原版那四个菱形排布的图标（攻击 / 仙术 / 合击 / 其他），按住方向键选，画在高清界面层上；
+//   道具 / 防御 / 逃跑 / 自动 / 状态回到「其他」子菜单里，和原版一样。原版各快捷键照旧可用。
 //   底部状态卡：头像、名字、等级、体力 / 真气数字和渐变条。
 //
 // 全部画在高清界面层（video_gpu_hd.inc 的 VIDEO_HDUI_*）：独立的高清 RGBA 画布，真半透明、细线、任意
 // 字号，坐标按 1280x800 设计；不碰原版 320x200 画面（第一版画在原版像素格上，字只能 16 像素高、边框粗、
-// 颜色受调色板限制，用户评价「好丑」）。指令图标是透明占位精灵（PAL_ModernIconRLE）对应的高清图，
-// 由 tools/ui_icons.py 生成；头像用界面精灵里头像帧对应的高清图。
+// 颜色受调色板限制，用户评价「好丑」）。指令图标用原版 UI 精灵，引擎按指纹找高清重绘图、没有就原版像素
+// 放大；列表光标是透明占位精灵（PAL_ModernIconRLE）对应的高清图，由 tools/ui_icons.py 生成；头像用界面
+// 精灵里头像帧对应的高清图。
 //
 
 #include "main.h"
@@ -40,7 +41,6 @@ static BOOL g_fInk = FALSE;      // 当前面板是羊皮纸（墨色字）
 
 static BOOL  g_fModernInit = FALSE;
 static BOOL  g_fModern = FALSE;
-static int   g_iModernSel = 0;
 
 BOOL
 PAL_ModernUI(
@@ -204,105 +204,73 @@ PAL_ModernList(
 	VIDEO_HDUI_SetBottom(FALSE);
 }
 
+//
+// 原版战斗指令：四个图标摆成菱形（攻击在上、仙术在左、合击在右、其他在下），按住方向键选。
+// 2026-12-31 用户要求 HD 版左侧菜单改回这种「八卦」摆法：图标用原版 UI 精灵（引擎按指纹找高清重绘图，
+// 没有就原版像素放大），画在高清界面层上；原版是「选中的原色、没选的压暗、不可用的更暗」。
+//
 static const struct
 {
-	LPCWSTR text;
-	int     icon;
-} g_rgModernRows[kModernRowCount] =
+	int iSpriteNum;
+	int x, y;             // 原版 320x200 坐标，画的时候乘 4 换成 1280x800 设计坐标
+} g_rgBaguaIcons[4] =
 {
-	{ L"攻击", 0 },
-	{ L"仙术", 1 },
-	{ L"合击", 2 },
-	{ L"道具", 3 },
-	{ L"防御", 4 },
-	{ L"逃跑", 5 },
-	{ L"其他", 6 },
+	{ SPRITENUM_BATTLEICON_ATTACK,    27, 140 },
+	{ SPRITENUM_BATTLEICON_MAGIC,      0, 155 },
+	{ SPRITENUM_BATTLEICON_COOPMAGIC, 54, 155 },
+	{ SPRITENUM_BATTLEICON_MISCMENU,  27, 170 },
 };
 
+static int g_iBaguaTouch = -1;
+
 static VOID
-PAL_ModernBattleTouch(
-	int row
+PAL_ModernBaguaTouch(
+	int i
 )
 /*++
-  触屏点到战斗指令：选中并确认。
+  触屏点到某个指令图标：选中它（确认由调用方按 PAL_TouchKey 决定）。
 --*/
 {
-	g_iModernSel = row;                          // 点一下就选中并确认
-	g_InputState.dwKeyPress |= PAL_TouchKey();
+	g_iBaguaTouch = i;
 }
 
 INT
-PAL_ModernBattleMenu(
-	const BOOL rgfValid[kModernRowCount],
-	BOOL       fShowCoop,
-	BOOL       fInput
+PAL_ModernBattleIcons(
+	const BOOL rgfValid[4],
+	int        iSelected,      // 当前选中的动作（0–3），< 0 表示都不高亮（选目标时）
+	BOOL       fInput          // 主菜单：登记触屏点选
 )
 /*++
-  画指令列表，fInput 时处理上下键。返回当前选中的行（MODERNROW 值）。
-  不可用的行灰显、选不中；合击只在 fShowCoop 时出现。
+  画原版那四个菱形排布的指令图标（高清界面层）。返回这一帧被点中的图标序号，没点过返回 -1。
 --*/
 {
-	const int x = 40, w = 290, rowH = 46, pad = 16;
-	int       rows[kModernRowCount], n = 0, i, k, cur = 0, h, y0;
+	int i, iTouch = g_iBaguaTouch;
 
-	for (i = 0; i < kModernRowCount; i++)
-	{
-		if (i == kModernRowCoop && !fShowCoop)
-		{
-			continue;
-		}
-		rows[n++] = i;
-	}
-	if (!rgfValid[g_iModernSel] || (g_iModernSel == kModernRowCoop && !fShowCoop))
-	{
-		g_iModernSel = kModernRowAttack;
-	}
-	for (k = 0; k < n; k++)
-	{
-		if (rows[k] == g_iModernSel)
-		{
-			cur = k;
-		}
-	}
-	if (fInput)
-	{
-		if (g_InputState.dwKeyPress & kKeyUp)
-		{
-			do { cur = (cur + n - 1) % n; } while (!rgfValid[rows[cur]]);
-		}
-		else if (g_InputState.dwKeyPress & kKeyDown)
-		{
-			do { cur = (cur + 1) % n; } while (!rgfValid[rows[cur]]);
-		}
-		g_iModernSel = rows[cur];
-	}
-
-	h = n * rowH + pad * 2;
-	y0 = 772 - h;
+	g_iBaguaTouch = -1;
 	VIDEO_HDUI_SetBottom(TRUE);   // 满屏画布时贴屏幕底边
-	PAL_ModernPanelBg(x, y0, w, h);
 	if (fInput) PAL_TouchTargetsClear();
-	for (k = 0; k < n; k++)
+	for (i = 0; i < 4; i++)
 	{
-		int row = rows[k], ry = y0 + pad + k * rowH;
-		if (fInput && rgfValid[row]) PAL_TouchTargetAdd(x, ry, w, rowH, PAL_ModernBattleTouch, row);
-		if (k > 0)
+		LPCBITMAPRLE f = PAL_SpriteGetFrame(gpSpriteUI, g_rgBaguaIcons[i].iSpriteNum);
+		int          w = PAL_RLEGetWidth(f) * 4, h = PAL_RLEGetHeight(f) * 4;
+		int          x = g_rgBaguaIcons[i].x * 4, y = g_rgBaguaIcons[i].y * 4;
+
+		if (fInput && rgfValid[i]) PAL_TouchTargetAdd(x, y, w, h, PAL_ModernBaguaTouch, i);
+		if (i == iSelected)
 		{
-			VIDEO_HDUI_Rect(x + 22, ry, w - 44, 1, C_SEP, C_SEP, FALSE, 0);
+			VIDEO_HDUI_ImageRLE(f, x, y, w, h);                                  // 选中：原色
 		}
-		if (k == cur)
+		else if (rgfValid[i])
 		{
-			PAL_ModernRowHighlight(x + 10, ry + 3, w - 20, rowH - 6);
-			if (fInput)
-			{
-				VIDEO_HDUI_ImageRLE(PAL_ModernIconRLE(7), x - 24, ry + 5, 38, 38);
-			}
+			VIDEO_HDUI_ImageRLEMod(f, x, y, w, h, 0x8C8C8Cu, 0xC8);              // 没选：压暗
 		}
-		VIDEO_HDUI_ImageRLE(PAL_ModernIconRLE(g_rgModernRows[row].icon), x + 26, ry + 8, 30, 30);
-		VIDEO_HDUI_Text(g_rgModernRows[row].text, x + 72, ry + 8, 30, rgfValid[row] ? C_TEXT : C_TEXT_DIM, SH, 0);
+		else
+		{
+			VIDEO_HDUI_ImageRLEMod(f, x, y, w, h, 0x505050u, 0x78);              // 不可用：更暗
+		}
 	}
 	VIDEO_HDUI_SetBottom(FALSE);
-	return g_iModernSel;
+	return iTouch;
 }
 
 VOID

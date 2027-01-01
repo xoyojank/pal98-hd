@@ -310,6 +310,7 @@ VOID VIDEO_HDUI_Clear(VOID);
 VOID VIDEO_HDUI_Rect(int x, int y, int w, int h, Uint32 rgba0, Uint32 rgba1, BOOL bVertical, int radius);
 VOID VIDEO_HDUI_Frame(int x, int y, int w, int h, Uint32 rgba, int radius, int thickness);
 BOOL VIDEO_HDUI_ImageRLE(LPCBITMAPRLE lpBitmapRLE, int x, int y, int w, int h);
+BOOL VIDEO_HDUI_ImageRLEMod(LPCBITMAPRLE lpBitmapRLE, int x, int y, int w, int h, Uint32 rgbMod, int iAlpha);
 BOOL VIDEO_HDUI_ImageFile(const char *pszName, int x, int y, int w, int h);
 BOOL VIDEO_HDUI_Panel(int x, int y, int w, int h, int c);
 BOOL VIDEO_HDUI_Bar(int x, int y, int w, int h, int num, int den, const char *pszFill);
@@ -391,6 +392,7 @@ PAL_C_LINKAGE_END
 #define VIDEO_HDUI_Rect(x, y, w, h, a, b, v, r) ((void)0)
 #define VIDEO_HDUI_Frame(x, y, w, h, c, r, t) ((void)0)
 #define VIDEO_HDUI_ImageRLE(p, x, y, w, h)    FALSE
+#define VIDEO_HDUI_ImageRLEMod(p, x, y, w, h, m, a) FALSE
 #define VIDEO_HDUI_ImageFile(n, x, y, w, h)   FALSE
 #define VIDEO_HDUI_Panel(x, y, w, h, c)       FALSE
 #define VIDEO_HDUI_Bar(x, y, w, h, n, d, f)   FALSE

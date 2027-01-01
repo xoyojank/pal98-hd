@@ -2889,17 +2889,16 @@ VIDEO_HDUI_FaceRLE(
    return VIDEO_HDUI_ImageRLE(lpBitmapRLE, cx - rw / 2, bottom - h, rw, h);
 }
 
-BOOL
-VIDEO_HDUI_ImageRLE(
+static BOOL
+VIDEO_HDUI_ImageRLECore(
    LPCBITMAPRLE lpBitmapRLE,
    int          x,
    int          y,
    int          w,
-   int          h
+   int          h,
+   Uint32       rgbMod,     // 0xRRGGBB 乘色（0xFFFFFF = 原色）
+   int          iAlpha      // 0..255
 )
-/*++
-  画一张原版 RLE 位图对应的高清图（按内容指纹找），缩放到 w x h（设计坐标）。没有高清图返回 FALSE。
---*/
 {
    const BYTE  *pRLE = lpBitmapRLE;
    SDL_Surface *pPic;
@@ -2947,13 +2946,51 @@ VIDEO_HDUI_ImageRLE(
          }
       }
       SDL_SetSurfaceBlendMode(pTmp, SDL_BLENDMODE_BLEND);
+      SDL_SetSurfaceColorMod(pTmp, (rgbMod >> 16) & 0xFF, (rgbMod >> 8) & 0xFF, rgbMod & 0xFF);
+      SDL_SetSurfaceAlphaMod(pTmp, (Uint8)iAlpha);
       SDL_BlitSurfaceScaled(pTmp, NULL, gHDUI.pSurf, &dst, SDL_SCALEMODE_NEAREST);
       SDL_DestroySurface(pTmp);
       return TRUE;
    }
    SDL_SetSurfaceBlendMode(pPic, SDL_BLENDMODE_BLEND);
+   SDL_SetSurfaceColorMod(pPic, (rgbMod >> 16) & 0xFF, (rgbMod >> 8) & 0xFF, rgbMod & 0xFF);
+   SDL_SetSurfaceAlphaMod(pPic, (Uint8)iAlpha);
    SDL_BlitSurfaceScaled(pPic, NULL, gHDUI.pSurf, &dst, SDL_SCALEMODE_LINEAR);
+   SDL_SetSurfaceColorMod(pPic, 255, 255, 255);   // 缓存里的图是共用的，画完把乘色 / 透明度还原
+   SDL_SetSurfaceAlphaMod(pPic, 255);
    return TRUE;
+}
+
+BOOL
+VIDEO_HDUI_ImageRLE(
+   LPCBITMAPRLE lpBitmapRLE,
+   int          x,
+   int          y,
+   int          w,
+   int          h
+)
+/*++
+  画一张原版 RLE 位图对应的高清图（按内容指纹找），缩放到 w x h（设计坐标）。没有高清图返回 FALSE。
+--*/
+{
+   return VIDEO_HDUI_ImageRLECore(lpBitmapRLE, x, y, w, h, 0xFFFFFF, 255);
+}
+
+BOOL
+VIDEO_HDUI_ImageRLEMod(
+   LPCBITMAPRLE lpBitmapRLE,
+   int          x,
+   int          y,
+   int          w,
+   int          h,
+   Uint32       rgbMod,
+   int          iAlpha
+)
+/*++
+  同 VIDEO_HDUI_ImageRLE，多一个乘色（0xRRGGBB）和整体透明度（0..255）：原版「没选中的图标压暗 / 灰显」用。
+--*/
+{
+   return VIDEO_HDUI_ImageRLECore(lpBitmapRLE, x, y, w, h, rgbMod, iAlpha);
 }
 
 int

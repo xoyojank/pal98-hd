@@ -6,20 +6,12 @@
 
 PAL_C_LINKAGE_BEGIN
 
-typedef enum tagMODERNROW
-{
-   kModernRowAttack = 0,
-   kModernRowMagic,
-   kModernRowCoop,
-   kModernRowItem,
-   kModernRowDefend,
-   kModernRowFlee,
-   kModernRowMisc,
-   kModernRowCount
-} MODERNROW;
-
 BOOL   PAL_ModernUI(VOID);
-INT    PAL_ModernBattleMenu(const BOOL rgfValid[kModernRowCount], BOOL fShowCoop, BOOL fInput);
+//
+// 原版那四个菱形排布的指令图标（攻击 / 仙术 / 合击 / 其他），画在高清界面层。返回这一帧被点中的图标序号
+// （没点过 -1）；iSelected < 0 表示都不高亮（选目标时）。选择与确认仍由 uibattle.c 的原版逻辑处理。
+//
+INT    PAL_ModernBattleIcons(const BOOL rgfValid[4], int iSelected, BOOL fInput);
 VOID   PAL_ModernPlayerCard(int iIndex, int nPlayers, WORD wPlayerRole);
 VOID   PAL_ModernBox(int x, int y, int w, int h);
 VOID   PAL_ModernInkBoxAdd(int x, int y, int w, int h);
