@@ -403,16 +403,26 @@ MM_BuildIndex(
 }
 
 //
-// 索引图 + 当前调色板 -> 缩略底图（面积平均）。
+// 索引图 + 场景目标调色板 -> 缩略底图（面积平均）。
+// 不用 VIDEO_GetPalette()：过场景淡出 / 淡入时当前调色板是全黑或半暗的，
+// 换图后头一帧就建底图会把整张小地图画成黑的（下楼梯时副屏黑屏）。
 //
 static VOID
 MM_BuildBase(
    VOID
 )
 {
-   SDL_Color *pPal = VIDEO_GetPalette();
+   SDL_Color *pPal = NULL;
    int        bx, by, x, y;
 
+   if (gpGlobals != NULL)
+   {
+      pPal = PAL_GetPalette(gpGlobals->wNumPalette, gpGlobals->fNightPalette);
+   }
+   if (pPal == NULL)
+   {
+      pPal = VIDEO_GetPalette();
+   }
    if (g_mm.pIdx == NULL || pPal == NULL)
    {
       return;

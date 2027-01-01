@@ -20,6 +20,7 @@
 //
 
 #include "main.h"
+#include "minimap.h"
 
 #include "fight.h"
 
@@ -684,6 +685,8 @@ PAL_BattleUIUseItem(
 
    if (wSelectedItem != 0xFFFF)
    {
+      MINIMAP_ShopLeave();      // 道具列表关掉：副屏退出道具信息页，回到战斗状态页
+
       if (wSelectedItem != 0)
       {
          g_Battle.UI.wActionType = kBattleActionUseItem;
@@ -733,6 +736,8 @@ PAL_BattleUIThrowItem(
 
    if (wSelectedItem != 0xFFFF)
    {
+      MINIMAP_ShopLeave();      // 道具列表关掉：副屏退出道具信息页，回到战斗状态页
+
       if (wSelectedItem != 0)
       {
          g_Battle.UI.wActionType = kBattleActionThrowItem;

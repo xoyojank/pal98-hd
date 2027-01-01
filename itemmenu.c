@@ -20,10 +20,12 @@
 //
 
 #include "main.h"
+#include "minimap.h"
 
 static int     g_iNumInventory = 0;
 static WORD    g_wItemFlags = 0;
 static BOOL    g_fNoDesc = FALSE;
+static BOOL    g_fMinimapSell = FALSE;   // 商店卖东西的列表：副屏道具信息由回调按卖出模式更新，这里不覆盖
 
 static VOID
 PAL_ItemMenuTouch(
@@ -274,6 +276,22 @@ PAL_ItemSelectMenuUpdate(
    wObject = gpGlobals->rgInventory[gpGlobals->iCurInvMenuItem].wItem;
 
    //
+   // 副屏：道具列表打开时像道具商店那样显示当前选中的道具（图标、说明、装备对比）。
+   // 商店卖出列表由回调负责（带售价 / 卖出模式），这里只在普通道具 / 装备列表时接管。
+   //
+   if (!g_fMinimapSell)
+   {
+      if (wObject != 0)
+      {
+         MINIMAP_ShopItem(wObject, FALSE);
+      }
+      else
+      {
+         MINIMAP_ShopLeave();
+      }
+   }
+
+   //
    // Draw the description of the selected item
    //
    if (!gConfig.fIsWIN95)
@@ -451,9 +469,13 @@ PAL_ItemSelectMenu(
 --*/
 {
    BOOL fOverlay = PAL_ModernUI() && !gpGlobals->fInBattle;
+   BOOL fSell = (lpfnMenuItemChanged != NULL);
    WORD w;
    if (fOverlay) VIDEO_HDUI_SetOverlay(TRUE);
+   g_fMinimapSell = fSell;
    w = PAL_ItemSelectMenuInner(lpfnMenuItemChanged, wItemFlags);
+   g_fMinimapSell = FALSE;
+   if (!fSell) MINIMAP_ShopLeave();      // 道具列表关掉：副屏退出道具信息页
    if (fOverlay) VIDEO_HDUI_SetOverlay(FALSE);
    return w;
 }
