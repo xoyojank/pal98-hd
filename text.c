@@ -1001,6 +1001,7 @@ PAL_GetWord(
    if (iNumWord == CHEAT_LABEL_HEAL) return L"全员回满";
    if (iNumWord == CHEAT_LABEL_ITEMS) return L"百宝囊";
    if (iNumWord == CHEAT_LABEL_MAGIC) return L"学会全部仙术";
+   if (iNumWord == LOADMENU_LABEL_AUTOSAVE) return L"自动存档";
    return (iNumWord >= g_TextLib.nWords || !g_TextLib.lpWordBuf[iNumWord]) ? L"" : g_TextLib.lpWordBuf[iNumWord];
 }
 

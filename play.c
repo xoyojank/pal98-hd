@@ -1261,7 +1261,7 @@ PAL_StartFrame(
    PAL_ShowScene();
 
    //
-   // 切换地图自动存档：场景 / 地图号变了就存到 5 号槽
+   // 切换地图自动存档：场景 / 地图号变了就存到独立的自动存档槽（6 号槽）
    //
    PAL_AutoSaveOnMapChange();
 

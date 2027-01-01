@@ -39,7 +39,8 @@ PAL_OpeningMenu(
 
 INT
 PAL_SaveSlotMenu(
-   WORD        wDefaultSlot
+   WORD        wDefaultSlot,
+   BOOL        fSaveMenu
 );
 
 WORD
@@ -112,7 +113,7 @@ PAL_QuickLoadGame(
 );
 
 //
-// 切换地图自动存档：每帧检查（PAL_StartFrame），场景或地图号变了就自动存到 5 号槽。
+// 切换地图自动存档：每帧检查（PAL_StartFrame），场景或地图号变了就自动存到独立的自动存档槽（6 号槽，不占 1–5 号）。
 // 新游戏 / 读档初始化时调 PAL_AutoSaveReset，刚进游戏的那张图不算切换。
 //
 VOID

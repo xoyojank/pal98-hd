@@ -24,6 +24,12 @@
 
 static BOOL __buymenu_firsttime_render;
 
+//
+// 玩家存档槽 1–5；6 号是切换地图时自动存档专用的槽，不占玩家槽位，存档菜单里只读。
+//
+#define SAVE_SLOT_COUNT     5
+#define AUTO_SAVE_SLOT      6
+
 static WORD GetSavedTimes(int iSaveSlot)
 {
 	FILE *fp = UTIL_OpenFileAtPath(gConfig.pszSavePath, PAL_va(0, "%d.rpg", iSaveSlot));
@@ -143,7 +149,7 @@ PAL_OpeningMenu(
          // Load game
          //
          VIDEO_BackupScreen(gpScreen);
-         wItemSelected = PAL_SaveSlotMenu(1);
+         wItemSelected = PAL_SaveSlotMenu(1, FALSE);
          VIDEO_RestoreScreen(gpScreen);
          VIDEO_UpdateScreen(NULL);
          if (wItemSelected != MENUITEM_VALUE_CANCELLED)
@@ -170,67 +176,93 @@ PAL_OpeningMenu(
 
 INT
 PAL_SaveSlotMenu(
-   WORD        wDefaultSlot
+   WORD        wDefaultSlot,
+   BOOL        fSaveMenu
 )
 /*++
   Purpose:
 
-    Show the load game menu.
+    Show the save / load game menu. Slots 1-5 are the player's save slots;
+    slot 6 is the automatic save slot (disabled when choosing a slot to save to).
 
   Parameters:
 
-    [IN]  wDefaultSlot - default save slot number (1-5).
+    [IN]  wDefaultSlot - default save slot number (1-6).
+    [IN]  fSaveMenu - TRUE if choosing a slot to save to, FALSE if loading.
 
   Return value:
 
-    Which saved slot to load from (1-5). MENUITEM_VALUE_CANCELLED if cancelled.
+    Which saved slot to load from (1-5, or AUTO_SAVE_SLOT). MENUITEM_VALUE_CANCELLED if cancelled.
 
 --*/
 {
-   LPBOX           rgpBox[5];
-   int             i, w = PAL_WordMaxWidth(LOADMENU_LABEL_SLOT_FIRST, 5);
-   int             dx = (w > 4) ? (w - 4) * 16 : 0;
+   enum
+   {
+      nRows = SAVE_SLOT_COUNT + 1,
+      nRowHeight = 31,
+      nBoxHeight = 30,
+      nBoxTop = 6,
+   };
+   LPBOX           rgpBox[nRows];
+   int             i, w = PAL_WordMaxWidth(LOADMENU_LABEL_SLOT_FIRST, SAVE_SLOT_COUNT);
+   int             wAuto = PAL_WordWidth(LOADMENU_LABEL_AUTOSAVE);
+   int             dx, boxLen;
+   WORD            wDefault;
    WORD            wItemSelected;
 
-   MENUITEM        rgMenuItem[5];
+   MENUITEM        rgMenuItem[nRows];
 
-   const SDL_Rect  rect = { 195 - dx, 7, 120 + dx, 190 };
+   SDL_Rect        rect;
+
+   if (wAuto > w)
+   {
+      w = wAuto;
+   }
+   dx = (w > 3) ? (w - 3) * 16 : 0;
+   boxLen = 6 + (w > 3 ? w - 3 : 0);
+   rect.x = 195 - dx;
+   rect.y = nBoxTop;
+   rect.w = 120 + dx;
+   rect.h = 198 - nBoxTop;
 
    //
    // Create the boxes and create the menu items
    //
-   for (i = 0; i < 5; i++)
+   for (i = 0; i < nRows; i++)
    {
-      // Fix render problem with shadow
-      rgpBox[i] = PAL_CreateSingleLineBox(PAL_XY(195 - dx, 7 + 38 * i), 6 + (w > 4 ? w - 4 : 0), FALSE);
+      int y = nBoxTop + nRowHeight * i;
+
+      rgpBox[i] = PAL_CreateSingleLineBoxWithHeight(PAL_XY(195 - dx, y), boxLen, FALSE, nBoxHeight);
 
       rgMenuItem[i].wValue = i + 1;
-      rgMenuItem[i].fEnabled = TRUE;
-      rgMenuItem[i].wNumWord = LOADMENU_LABEL_SLOT_FIRST + i;
-	  rgMenuItem[i].pos = PAL_XY(210 - dx, 17 + 38 * i);
+      rgMenuItem[i].wNumWord = (i == AUTO_SAVE_SLOT - 1) ? LOADMENU_LABEL_AUTOSAVE : (WORD)(LOADMENU_LABEL_SLOT_FIRST + i);
+      rgMenuItem[i].fEnabled = !(fSaveMenu && i == AUTO_SAVE_SLOT - 1);
+      rgMenuItem[i].pos = PAL_XY(210 - dx, y + 8);
    }
 
    //
    // Draw the numbers of saved times
    //
-   for (i = 1; i <= 5; i++)
+   for (i = 0; i < nRows; i++)
    {
-      //
-      // Draw the number
-      //
-      PAL_DrawNumber((UINT)GetSavedTimes(i), 4, PAL_XY(270, 38 * i - 17),
+      PAL_DrawNumber((UINT)GetSavedTimes(i + 1), 4, PAL_XY(270, nBoxTop + nRowHeight * i + 12),
          kNumColorYellow, kNumAlignRight);
    }
 
    //
    // Activate the menu
    //
-   wItemSelected = PAL_ReadMenu(NULL, rgMenuItem, 5, wDefaultSlot - 1, MENUITEM_COLOR);
+   wDefault = (wDefaultSlot >= 1 && wDefaultSlot <= nRows) ? (WORD)(wDefaultSlot - 1) : 0;
+   if (fSaveMenu && wDefault >= SAVE_SLOT_COUNT)
+   {
+      wDefault = 0;
+   }
+   wItemSelected = PAL_ReadMenu(NULL, rgMenuItem, nRows, wDefault, MENUITEM_COLOR);
 
    //
    // Delete the boxes
    //
-   for (i = 0; i < 5; i++)
+   for (i = 0; i < nRows; i++)
    {
       PAL_DeleteBox(rgpBox[i]);
    }
@@ -771,14 +803,14 @@ PAL_SystemMenu(
       //
       // Save game
       //
-      iSlot = PAL_SaveSlotMenu(gpGlobals->bCurrentSaveSlot);
+      iSlot = PAL_SaveSlotMenu(gpGlobals->bCurrentSaveSlot, TRUE);
 
-      if (iSlot != MENUITEM_VALUE_CANCELLED)
+      if (iSlot != MENUITEM_VALUE_CANCELLED && iSlot >= 1 && iSlot <= SAVE_SLOT_COUNT)
       {
          WORD wSavedTimes = 0;
          gpGlobals->bCurrentSaveSlot = (BYTE)iSlot;
 
-         for (i = 1; i <= 5; i++)
+         for (i = 1; i <= SAVE_SLOT_COUNT; i++)
          {
             WORD curSavedTimes = GetSavedTimes(i);
             if (curSavedTimes > wSavedTimes)
@@ -794,7 +826,7 @@ PAL_SystemMenu(
       //
       // Load game
       //
-      iSlot = PAL_SaveSlotMenu(gpGlobals->bCurrentSaveSlot);
+      iSlot = PAL_SaveSlotMenu(gpGlobals->bCurrentSaveSlot, FALSE);
       if (iSlot != MENUITEM_VALUE_CANCELLED)
       {
          AUDIO_PlayMusic(0, FALSE, 1);
@@ -899,7 +931,7 @@ PAL_QuickSaveGame(
 	WORD wSavedTimes = 0;
 	int  i;
 
-	for (i = 1; i <= 5; i++)
+	for (i = 1; i <= SAVE_SLOT_COUNT; i++)
 	{
 		WORD curSavedTimes = GetSavedTimes(i);
 		if (curSavedTimes > wSavedTimes)
@@ -915,12 +947,11 @@ PAL_QuickSaveGame(
 }
 
 //
-// 切换地图时自动存到 5 号槽（2027-01-01）：重装 APK / 进程被杀也不丢进度。
-// PAL_AutoSaveOnMapChange 由 PAL_StartFrame 每帧调用，发现场景或地图号变了就存一次；
-// PAL_AutoSaveReset 在初始化游戏数据（新游戏 / 读档）时调用，刚进游戏的那张图不算切换。
+// 切换地图时自动存到独立的自动存档槽（6 号槽，2027-01-01 起从 5 号槽挪出来，不占玩家存档）：
+// 重装 APK / 进程被杀也不丢进度。PAL_AutoSaveOnMapChange 由 PAL_StartFrame 每帧调用，
+// 发现场景或地图号变了就存一次；PAL_AutoSaveReset 在初始化游戏数据（新游戏 / 读档）时调用，
+// 刚进游戏的那张图不算切换。
 //
-#define AUTO_SAVE_SLOT   5
-
 static int  s_iAutoSaveMap = -1;
 static WORD s_wAutoSaveScene = 0;
 
@@ -939,8 +970,7 @@ PAL_AutoSaveOnMapChange(
 )
 {
 	LPCPALMAP lpMap;
-	WORD      wSavedTimes = 0;
-	int       i;
+	WORD      wSavedTimes;
 
 	if (gpGlobals == NULL || !gpGlobals->fInMainGame || gpGlobals->fInBattle)
 	{
@@ -971,14 +1001,7 @@ PAL_AutoSaveOnMapChange(
 	s_iAutoSaveMap = lpMap->iMapNum;
 	s_wAutoSaveScene = gpGlobals->wNumScene;
 
-	for (i = 1; i <= 5; i++)
-	{
-		WORD curSavedTimes = GetSavedTimes(i);
-		if (curSavedTimes > wSavedTimes)
-		{
-			wSavedTimes = curSavedTimes;
-		}
-	}
+	wSavedTimes = GetSavedTimes(AUTO_SAVE_SLOT);
 	PAL_SaveGame(AUTO_SAVE_SLOT, wSavedTimes + 1);
 }
 

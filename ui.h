@@ -49,6 +49,7 @@
 #define MAINMENU_LABEL_LOADGAME            8
 
 #define LOADMENU_LABEL_SLOT_FIRST          43
+#define LOADMENU_LABEL_AUTOSAVE            0x7F1A   // 引擎自加的词条「自动存档」，见 PAL_GetWord
 
 #define CONFIRMMENU_LABEL_NO               19
 #define CONFIRMMENU_LABEL_YES              20
@@ -235,6 +236,14 @@ PAL_CreateSingleLineBoxWithShadow(
    INT            nLen,
    BOOL           fSaveScreen,
    INT            nShadowOffset
+);
+
+LPBOX
+PAL_CreateSingleLineBoxWithHeight(
+   PAL_POS        pos,
+   INT            nLen,
+   BOOL           fSaveScreen,
+   INT            nHeight
 );
     
 VOID

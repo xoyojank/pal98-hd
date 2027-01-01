@@ -255,6 +255,69 @@ PAL_CreateSingleLineBox(
 }
 
 LPBOX
+PAL_CreateSingleLineBoxWithHeight(
+   PAL_POS        pos,
+   INT            nLen,
+   BOOL           fSaveScreen,
+   INT            nHeight
+)
+/*++
+  Purpose:
+
+    Same as PAL_CreateSingleLineBox but with a custom box height in the modern
+    UI (used by the save slot menu to fit six rows on the screen). Falls back to
+    the classic box sprite when the modern UI is not active.
+
+  Parameters:
+
+    [IN]  pos - position of the box.
+    [IN]  nLen - length of the box.
+    [IN]  fSaveScreen - whether to save the used screen area or not.
+    [IN]  nHeight - box height in pixels.
+
+  Return value:
+
+    Pointer to a BOX structure. NULL if failed or fSaveScreen is FALSE.
+
+--*/
+{
+   static const int      iNumLeftSprite   = 44;
+   static const int      iNumMidSprite    = 45;
+   static const int      iNumRightSprite  = 46;
+
+   LPCBITMAPRLE          lpBitmapLeft;
+   LPCBITMAPRLE          lpBitmapMid;
+   LPCBITMAPRLE          lpBitmapRight;
+   SDL_Rect              rect;
+   LPBOX                 lpBox = NULL;
+   const int             nShadowOffset = 6;
+
+   if (!PAL_ModernUI())
+   {
+      return PAL_CreateSingleLineBox(pos, nLen, fSaveScreen);
+   }
+
+   lpBitmapLeft = PAL_SpriteGetFrame(gpSpriteUI, iNumLeftSprite);
+   lpBitmapMid = PAL_SpriteGetFrame(gpSpriteUI, iNumMidSprite);
+   lpBitmapRight = PAL_SpriteGetFrame(gpSpriteUI, iNumRightSprite);
+
+   rect.x = PAL_X(pos);
+   rect.y = PAL_Y(pos);
+   rect.w = PAL_RLEGetWidth(lpBitmapLeft) + PAL_RLEGetWidth(lpBitmapRight);
+   rect.w += PAL_RLEGetWidth(lpBitmapMid) * nLen;
+   rect.h = nHeight;
+
+   if (fSaveScreen)
+   {
+      SDL_Rect saved = { rect.x, rect.y, rect.w + nShadowOffset, rect.h + nShadowOffset };
+      lpBox = PAL_CreateBoxInternal(&saved);
+   }
+
+   PAL_ModernBox(rect.x, rect.y, rect.w, rect.h);
+   return lpBox;
+}
+
+LPBOX
 PAL_CreateSingleLineBoxWithShadow(
    PAL_POS        pos,
    INT            nLen,

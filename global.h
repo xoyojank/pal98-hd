@@ -507,7 +507,7 @@ typedef struct tagGLOBALVARS
    int              iCurSystemMenuItem;  // current system menu item number
    int              iCurInvMenuItem;     // current inventory menu item number
    int              iCurPlayingRNG;      // current playing RNG animation
-   BYTE             bCurrentSaveSlot;    // current save slot (1-5)
+   BYTE             bCurrentSaveSlot;    // current save slot (1-5, or 6 = auto save)
    BOOL             fInMainGame;         // TRUE if in main game
    BOOL             fEnteringScene;      // TRUE if entering a new scene
    BOOL             fNeedToFadeIn;       // TRUE if need to fade in when drawing scene
