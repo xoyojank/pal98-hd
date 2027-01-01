@@ -2286,9 +2286,22 @@ PAL_EquipItemMenu(
    bSelectedColor = MENUITEM_COLOR_SELECTED_FIRST;
    dwColorChangeTime = SDL_GetTicks() + (600 / MENUITEM_COLOR_SELECTED_TOTALNUM);
 
+   //
+   // 副屏：装备界面打开期间像道具商店那样显示这件装备的信息（图标、说明、各队员属性变化）
+   //
+   if (wItem != 0)
+   {
+      MINIMAP_ShopItem(wItem, FALSE);
+   }
+
    while (TRUE)
    {
       wItem = gpGlobals->wLastUnequippedItem;
+
+      if (wItem != 0)
+      {
+         MINIMAP_ShopItem(wItem, FALSE);      // 保持副屏停在这件装备的信息页
+      }
 
       //
       // Draw the background
@@ -2464,6 +2477,7 @@ PAL_EquipItemMenu(
 
       if (wItem == 0)
       {
+         MINIMAP_ShopLeave();
          return;
       }
 
@@ -2485,6 +2499,7 @@ PAL_EquipItemMenu(
       }
       else if (g_InputState.dwKeyPress & kKeyMenu)
       {
+         MINIMAP_ShopLeave();
          return;
       }
       else if (g_InputState.dwKeyPress & kKeySearch)

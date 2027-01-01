@@ -1946,7 +1946,7 @@ MM_RenderShop(
 }
 
 //
-// 战斗：副屏显示全队当前的 buff / debuff（状态、毒、防御、阵亡），不显示体力 / 真气
+// 战斗：副屏显示全队的体力 / 真气条（名字右侧，带数值）和 buff / debuff（状态、毒、防御、阵亡）
 //
 typedef struct
 {
@@ -2308,6 +2308,7 @@ MM_RenderBattle(
    Uint32    rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText;
    Uint32    rgbaGuardFill, rgbaGuardEdge, rgbaGuardText;
    Uint32    rgbaDeadFill, rgbaDeadEdge, rgbaDeadText;
+   Uint32    rgbaSlotFill, rgbaSlotEdge, rgbaHpFill, rgbaHpLow, rgbaMpFill;
    Uint32    rgbaPaper;
    SDL_Color *pPal;
 
@@ -2380,6 +2381,11 @@ MM_RenderBattle(
       rgbaDeadFill = MM_COLOR(0xD8, 0xD0, 0xC4);
       rgbaDeadEdge = MM_COLOR(0x7A, 0x70, 0x64);
       rgbaDeadText = MM_COLOR(0x4A, 0x44, 0x3C);
+      rgbaSlotFill = MM_COLOR(0xD8, 0xC0, 0x98);
+      rgbaSlotEdge = MM_COLOR(0x7A, 0x5E, 0x3A);
+      rgbaHpFill = MM_COLOR(0x4E, 0xA8, 0x3E);
+      rgbaHpLow = MM_COLOR(0xC8, 0x3A, 0x28);
+      rgbaMpFill = MM_COLOR(0x3A, 0x78, 0xC0);
    }
    else
    {
@@ -2400,6 +2406,11 @@ MM_RenderBattle(
       rgbaDeadFill = MM_COLOR(0x28, 0x26, 0x22);
       rgbaDeadEdge = MM_COLOR(0x6A, 0x64, 0x5A);
       rgbaDeadText = MM_COLOR(0xB0, 0xA8, 0x98);
+      rgbaSlotFill = MM_COLOR(0x24, 0x1E, 0x16);
+      rgbaSlotEdge = MM_COLOR(0x6A, 0x58, 0x3E);
+      rgbaHpFill = MM_COLOR(0x58, 0xC8, 0x60);
+      rgbaHpLow = MM_COLOR(0xE0, 0x50, 0x3C);
+      rgbaMpFill = MM_COLOR(0x50, 0xA0, 0xE8);
    }
 
    iScaleName = iRef / 230;
@@ -2446,9 +2457,40 @@ MM_RenderBattle(
       int  y = iTop + iParty * iCardH;
       int  tx = iMargin + iFace + iRef / 40;
       int  iMaxX = W - iMargin;
-      int  iTagX = tx, iTagY = y + 16 * iScaleName + iScaleName * 6;
-      int  iTagBottom = y + iCardH - iScaleTag * 4;
+      int  iTagX = tx, iTagY, iTagBottom;
       int  nTags = 0;
+      int  iScaleBar = iScaleTag;
+      int  iBarRowH, iBarH, iNameW, iBarStart, iLabelW, iGap, iValW, iBarW, iBarX, k;
+      WORD wHP = gpGlobals->g.PlayerRoles.rgwHP[wRole];
+      WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wRole];
+      WORD wMP = gpGlobals->g.PlayerRoles.rgwMP[wRole];
+      WORD wMaxMP = gpGlobals->g.PlayerRoles.rgwMaxMP[wRole];
+      BOOL fLow = (wMaxHP > 0 && wHP * 4 < wMaxHP);
+
+      //
+      // 小卡片放不下时先把体力 / 真气条缩小一档，给下面的状态标签留一行
+      //
+      while (iScaleBar > 1 && 2 * (17 * iScaleBar) + 16 * iScaleTag + iScaleTag * 6 > iCardH - iScaleTag * 4)
+      {
+         iScaleBar--;
+      }
+      iBarRowH = 17 * iScaleBar;
+      iBarH = 14 * iScaleBar;
+      iTagY = y + SDL_max(16 * iScaleName + iScaleName * 4, 2 * iBarRowH) + iScaleTag;
+      iTagBottom = y + iCardH - iScaleTag * 2;
+      iNameW = MM_TextWidthW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[wRole]), iScaleName);
+      iBarStart = tx + iNameW + iRef / 50;
+      iGap = iScaleBar * 2;
+      iValW = MM_TextWidth("8888/8888", iScaleBar);
+      iLabelW = MM_TextWidthW(L"体力", iScaleBar);
+
+      if (iBarStart + iLabelW + iGap * 2 + iValW + iScaleBar * 8 > iMaxX)
+      {
+         iLabelW = 0;      // 名字较长 / 屏幕较窄时省掉「体力 / 真气」字样，只留条和数值
+      }
+
+      iBarX = iBarStart + ((iLabelW > 0) ? (iLabelW + iGap) : 0);
+      iBarW = iMaxX - iValW - iGap - iBarX;
 
       //
       // 头像：跟主屏状态卡同一张（界面精灵里的头像帧），美术包里有高清图就用高清图
@@ -2493,6 +2535,49 @@ MM_RenderBattle(
       //
       MM_DrawTextW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[wRole]), tx, y, iScaleName,
          fDead ? rgbaDim : rgbaText, rgbaTextShadow);
+
+      //
+      // 体力 / 真气条：名字右侧，带当前 / 最大数值
+      //
+      for (k = 0; k < 2; k++)
+      {
+         WORD  wCur = (k == 0) ? wHP : wMP;
+         WORD  wMax = (k == 0) ? wMaxHP : wMaxMP;
+         int   iRowY = y + k * iBarRowH;
+         int   iTrackY = iRowY + (16 * iScaleBar - iBarH) / 2;
+         int   iThick = (iScaleBar > 2) ? 2 : 1;
+         char  szVal[24];
+         Uint32 rgbaVal = fDead ? rgbaDim : ((k == 0 && fLow) ? rgbaHpLow : rgbaText);
+
+         if (iLabelW > 0)
+         {
+            MM_DrawTextW((k == 0) ? L"体力" : L"真气", iBarStart, iRowY, iScaleBar,
+               fDead ? rgbaDim : rgbaHead, rgbaTextShadow);
+         }
+
+         if (iBarW > 0)
+         {
+            Uint32 rgbaFill = (k == 0) ? (fLow ? rgbaHpLow : rgbaHpFill) : rgbaMpFill;
+            int    iFill = (wMax > 0) ? (int)((long long)(iBarW - iThick * 2) * wCur / wMax) : 0;
+
+            if (iFill > iBarW - iThick * 2)
+            {
+               iFill = iBarW - iThick * 2;
+            }
+
+            MM_FillRect(iBarX, iTrackY, iBarW, iBarH, rgbaSlotFill);
+            MM_FrameRect(iBarX, iTrackY, iBarW, iBarH, iThick, rgbaSlotEdge);
+
+            if (iFill > 0)
+            {
+               MM_FillRect(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2,
+                  fDead ? rgbaDim : rgbaFill);
+            }
+         }
+
+         snprintf(szVal, sizeof(szVal), "%u/%u", (unsigned)wCur, (unsigned)wMax);
+         MM_DrawText(iMaxX - MM_TextWidth(szVal, iScaleBar), iRowY, iScaleBar, szVal, rgbaVal, rgbaTextShadow);
+      }
 
       //
       // 阵亡
@@ -2636,7 +2721,7 @@ MM_RenderBattle(
          }
       }
 
-      if (nTags == 0)
+      if (nTags == 0 && iTagY + 16 * iScaleTag <= iTagBottom)
       {
          MM_DrawTextW(L"状态正常", tx, iTagY + iScaleTag * 3, iScaleTag, rgbaDim, rgbaTextShadow);
       }
