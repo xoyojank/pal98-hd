@@ -370,6 +370,639 @@ PAL_BattleEstimateMagicDamage(
    return iTotal;
 }
 
+//
+// Information of a single-target support magic (healing, revive, buff, cure),
+// extracted from its success script.
+//
+#define MAX_SUPPORT_CURE_KINDS 8
+
+typedef struct tagSUPPORT_MAGIC_INFO
+{
+   INT  iHealAmount;                     // positive HP restored per cast
+   BOOL fRevive;                         // revive a dead party member
+   BOOL fStatus;                         // set a status (buff/debuff) on the target
+   WORD wStatusID;
+   WORD wStatusRound;
+   BOOL fRemoveStatus;                   // remove a status from the target
+   WORD wRemoveStatusID;
+   BOOL fCurePoison;                     // cure poison
+   WORD wCurePoisonLevel;                // 0 = no level limit
+   WORD rgwCurePoisonKinds[MAX_SUPPORT_CURE_KINDS];
+   INT  nCurePoisonKinds;
+} SUPPORT_MAGIC_INFO;
+
+static VOID
+PAL_GetSupportMagicInfo(
+   WORD               wMagicObjectID,
+   SUPPORT_MAGIC_INFO *pInfo
+)
+/*++
+  Purpose:
+
+    Analyze the success script of a magic to find out its support effect
+    (heal / revive / buff status / remove status / cure poison).
+
+  Parameters:
+
+    [IN]  wMagicObjectID - the object ID of the magic.
+
+    [OUT] pInfo - the effect information of the magic.
+
+  Return value:
+
+    None.
+
+--*/
+{
+   WORD wScript;
+   int  i;
+
+   memset(pInfo, 0, sizeof(*pInfo));
+
+   if (wMagicObjectID == 0 || wMagicObjectID >= MAX_OBJECTS)
+   {
+      return;
+   }
+
+   wScript = gpGlobals->g.rgObject[wMagicObjectID].magic.wScriptOnSuccess;
+   if (wScript == 0 || wScript >= gpGlobals->g.nScriptEntry)
+   {
+      return;
+   }
+
+   //
+   // Only scan simple straight-line scripts, stop at end / control-flow commands.
+   //
+   for (i = 0; i < 32 && wScript > 0 && wScript < gpGlobals->g.nScriptEntry; i++, wScript++)
+   {
+      LPSCRIPTENTRY pScript = &gpGlobals->g.lprgScriptEntry[wScript];
+      WORD wOp = pScript->wOperation;
+
+      if (wOp <= 0x001A)
+      {
+         break;
+      }
+
+      switch (wOp)
+      {
+      case 0x001B:   // increase/decrease HP
+      case 0x001D:   // increase/decrease HP and MP
+         if (pScript->rgwOperand[0] == 0 && (SHORT)(pScript->rgwOperand[1]) > 0)
+         {
+            if (pInfo->iHealAmount < (SHORT)(pScript->rgwOperand[1]))
+            {
+               pInfo->iHealAmount = (SHORT)(pScript->rgwOperand[1]);
+            }
+         }
+         break;
+
+      case 0x0022:   // revive player
+         if (pScript->rgwOperand[0] == 0 && pScript->rgwOperand[1] > 0)
+         {
+            pInfo->fRevive = TRUE;
+         }
+         break;
+
+      case 0x002D:   // set player status
+         if (pScript->rgwOperand[0] < kStatusAll && !pInfo->fStatus)
+         {
+            pInfo->fStatus = TRUE;
+            pInfo->wStatusID = pScript->rgwOperand[0];
+            pInfo->wStatusRound = pScript->rgwOperand[1];
+         }
+         break;
+
+      case 0x002F:   // remove player status
+         if (pScript->rgwOperand[0] < kStatusAll && !pInfo->fRemoveStatus)
+         {
+            pInfo->fRemoveStatus = TRUE;
+            pInfo->wRemoveStatusID = pScript->rgwOperand[0];
+         }
+         break;
+
+      case 0x002B:   // cure poison by kind
+         pInfo->fCurePoison = TRUE;
+         if (pInfo->nCurePoisonKinds < MAX_SUPPORT_CURE_KINDS)
+         {
+            pInfo->rgwCurePoisonKinds[pInfo->nCurePoisonKinds++] = pScript->rgwOperand[1];
+         }
+         break;
+
+      case 0x002C:   // cure poison by level
+         pInfo->fCurePoison = TRUE;
+         if (pInfo->wCurePoisonLevel < pScript->rgwOperand[1])
+         {
+            pInfo->wCurePoisonLevel = pScript->rgwOperand[1];
+         }
+         break;
+
+      default:
+         break;
+      }
+   }
+}
+
+INT
+PAL_BattleSelectSupportMagicTarget(
+   WORD wMagicObjectID,
+   WORD wCurPlayerIndex
+)
+/*++
+  Purpose:
+
+    Pick a party member target automatically for a single-target support magic:
+    heal the most wounded member, revive a dead member, buff a member who
+    does not have the status yet, cure a poisoned/afflicted member, etc.
+
+  Parameters:
+
+    [IN]  wMagicObjectID - the object ID of the magic.
+
+    [IN]  wCurPlayerIndex - the index of the currently acting party member.
+
+  Return value:
+
+    The party index of the selected target.
+
+--*/
+{
+   SUPPORT_MAGIC_INFO Info;
+   INT i, iBestIndex, iBestScore = -1000000000;
+
+   PAL_GetSupportMagicInfo(wMagicObjectID, &Info);
+
+   if (wCurPlayerIndex > gpGlobals->wMaxPartyMemberIndex)
+   {
+      wCurPlayerIndex = 0;
+   }
+
+   iBestIndex = (INT)wCurPlayerIndex;
+
+   for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+   {
+      WORD wRole = gpGlobals->rgParty[i].wPlayerRole;
+      WORD wHP = gpGlobals->g.PlayerRoles.rgwHP[wRole];
+      WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wRole];
+      INT  iRatio = (wMaxHP > 0) ? (INT)((DWORD)wHP * 1000 / wMaxHP) : 0;
+      INT  iScore;
+
+      if (Info.fRevive)
+      {
+         //
+         // 复活法术：优先选阵亡的队友，最大 HP 越高回复得越多
+         //
+         iScore = (wHP == 0) ? (1000000 + (INT)wMaxHP) : -1000000;
+      }
+      else if (Info.iHealAmount > 0)
+      {
+         //
+         // 治疗法术：血量比例越低（越需要恢复）的队友优先级越高，
+         // 比例相同时可实际回复的 HP 越多越优先
+         //
+         if (wHP == 0)
+         {
+            iScore = -1000000;
+         }
+         else if (wHP >= wMaxHP)
+         {
+            iScore = 0;
+         }
+         else
+         {
+            INT iMissing = (INT)wMaxHP - (INT)wHP;
+            INT iHeal = (Info.iHealAmount < iMissing) ? Info.iHealAmount : iMissing;
+            iScore = 1000000 + (1000 - iRatio) * 1000 + iHeal;
+         }
+      }
+      else if (Info.fStatus)
+      {
+         //
+         // BUFF 法术：还没有该状态的队友优先级最高；已有但剩余回合更短（可延长）的次之；
+         // 已有相同或更久状态的降低优先级
+         //
+         if (wHP == 0)
+         {
+            iScore = -1000000;
+         }
+         else
+         {
+            WORD wCur = gpGlobals->rgPlayerStatus[wRole][Info.wStatusID];
+
+            if (wCur == 0)
+            {
+               iScore = 2000000;
+            }
+            else if (wCur < Info.wStatusRound)
+            {
+               iScore = 1000000 + (INT)(Info.wStatusRound - wCur);
+            }
+            else
+            {
+               iScore = 0;
+            }
+         }
+      }
+      else if (Info.fRemoveStatus)
+      {
+         //
+         // 解除状态法术：优先选身上带有该状态的队友
+         //
+         if (wHP == 0)
+         {
+            iScore = -1000000;
+         }
+         else
+         {
+            WORD wCur = gpGlobals->rgPlayerStatus[wRole][Info.wRemoveStatusID];
+            iScore = (wCur > 0) ? (2000000 + (INT)wCur) : 0;
+         }
+      }
+      else if (Info.fCurePoison)
+      {
+         //
+         // 解毒法术：优先选中毒的队友
+         //
+         if (wHP == 0)
+         {
+            iScore = -1000000;
+         }
+         else
+         {
+            BOOL fPoisoned = FALSE;
+            int  j;
+
+            for (j = 0; j < MAX_POISONS && !fPoisoned; j++)
+            {
+               WORD wPoisonID = gpGlobals->rgPoisonStatus[j][i].wPoisonID;
+
+               if (wPoisonID == 0)
+               {
+                  continue;
+               }
+
+               if (Info.nCurePoisonKinds > 0)
+               {
+                  int k;
+                  for (k = 0; k < Info.nCurePoisonKinds; k++)
+                  {
+                     if (Info.rgwCurePoisonKinds[k] == wPoisonID)
+                     {
+                        fPoisoned = TRUE;
+                        break;
+                     }
+                  }
+               }
+               else if (Info.wCurePoisonLevel > 0)
+               {
+                  if (gpGlobals->g.rgObject[wPoisonID].poison.wPoisonLevel <= Info.wCurePoisonLevel)
+                  {
+                     fPoisoned = TRUE;
+                  }
+               }
+               else
+               {
+                  fPoisoned = TRUE;
+               }
+            }
+
+            iScore = fPoisoned ? 2000000 : 0;
+         }
+      }
+      else
+      {
+         //
+         // 未识别的单体辅助法术：沿用旧规则，选血量比例最低的存活队友
+         //
+         iScore = (wHP == 0) ? -1000000 : (1000000 - iRatio);
+      }
+
+      //
+      // 同分时优先自己
+      //
+      if (i == (INT)wCurPlayerIndex)
+      {
+         iScore++;
+      }
+
+      if (iScore > iBestScore)
+      {
+         iBestScore = iScore;
+         iBestIndex = i;
+      }
+   }
+
+   return iBestIndex;
+}
+
+static BOOL
+PAL_BattleMagicIsAttackAll(
+   WORD wMagicObjectID
+)
+/*++
+  Purpose:
+
+    Check if a magic attacks all enemies.
+
+  Parameters:
+
+    [IN]  wMagicObjectID - the object ID of the magic.
+
+  Return value:
+
+    TRUE if the magic attacks all enemies, FALSE if not.
+
+--*/
+{
+   WORD wFlags, wType;
+
+   if (wMagicObjectID == 0 || wMagicObjectID >= MAX_OBJECTS)
+   {
+      return FALSE;
+   }
+
+   wFlags = gpGlobals->g.rgObject[wMagicObjectID].magic.wFlags;
+
+   if ((wFlags & kMagicFlagUsableToEnemy) == 0)
+   {
+      return FALSE;
+   }
+
+   if (wFlags & kMagicFlagApplyToAll)
+   {
+      return TRUE;
+   }
+
+   wType = gpGlobals->g.lprgMagic[gpGlobals->g.rgObject[wMagicObjectID].magic.wMagicNumber].wType;
+
+   return (wType == kMagicTypeAttackAll ||
+      wType == kMagicTypeAttackWhole ||
+      wType == kMagicTypeAttackField ||
+      wType == kMagicTypeSummon);
+}
+
+static BOOL
+PAL_BattleTeammateAoeWillKillEnemy(
+   WORD wCurPlayerIndex,
+   INT  iEnemyIndex
+)
+/*++
+  Purpose:
+
+    Check if any teammate's already-selected action for this turn is a
+    group attack (AoE magic or attack-all physical attack) that will kill
+    the specified enemy.
+
+  Parameters:
+
+    [IN]  wCurPlayerIndex - the index of the currently acting party member.
+
+    [IN]  iEnemyIndex - the index of the enemy.
+
+  Return value:
+
+    TRUE if the enemy will be killed by a teammate's group attack.
+
+--*/
+{
+   const INT index[MAX_ENEMIES_IN_TEAM] = {2, 1, 0, 4, 3};
+   WORD wEnemyHP = g_Battle.rgEnemy[iEnemyIndex].e.wHealth;
+   int  i, k;
+
+   if (wEnemyHP == 0)
+   {
+      return FALSE;
+   }
+
+   for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+   {
+      BATTLEACTION *pAction;
+      WORD wRole, wMagicObject, wMagicNum, wDefense;
+      SHORT sDamage;
+
+      if (i == (INT)wCurPlayerIndex)
+      {
+         continue;
+      }
+
+      //
+      // 本回合该队友还没选择行动
+      //
+      if (g_Battle.rgPlayer[i].state != kFighterAct)
+      {
+         continue;
+      }
+
+      pAction = &g_Battle.rgPlayer[i].action;
+      wRole = gpGlobals->rgParty[i].wPlayerRole;
+
+      //
+      // 该队友行动时若已死亡 / 无法行动，攻击不会生效
+      //
+      if (gpGlobals->g.PlayerRoles.rgwHP[wRole] == 0 ||
+         gpGlobals->rgPlayerStatus[wRole][kStatusSleep] > 0 ||
+         gpGlobals->rgPlayerStatus[wRole][kStatusParalyzed] > 0 ||
+         gpGlobals->rgPlayerStatus[wRole][kStatusConfused] > 0)
+      {
+         continue;
+      }
+
+      if (pAction->ActionType == kBattleActionMagic)
+      {
+         wMagicObject = pAction->wActionID;
+
+         if (!PAL_BattleMagicIsAttackAll(wMagicObject))
+         {
+            continue;
+         }
+
+         if (gpGlobals->rgPlayerStatus[wRole][kStatusSilence] > 0)
+         {
+            continue;
+         }
+
+         wMagicNum = gpGlobals->g.rgObject[wMagicObject].magic.wMagicNumber;
+
+         if (gpGlobals->g.lprgMagic[wMagicNum].wCostMP >
+            gpGlobals->g.PlayerRoles.rgwMP[wRole])
+         {
+            // MP 不足时会退回普通攻击
+            continue;
+         }
+
+         wDefense = g_Battle.rgEnemy[iEnemyIndex].e.wDefense;
+         wDefense += (g_Battle.rgEnemy[iEnemyIndex].e.wLevel + 6) * 4;
+
+         //
+         // 用最低倍率（10/10）保守估算，确保只有确实能打死时才降低优先级
+         //
+         sDamage = PAL_CalcMagicDamageEx(PAL_GetPlayerMagicStrength(wRole), wDefense,
+            g_Battle.rgEnemy[iEnemyIndex].e.wElemResistance,
+            g_Battle.rgEnemy[iEnemyIndex].e.wPoisonResistance,
+            1, wMagicObject, 10.0f);
+
+         if (sDamage <= 0)
+         {
+            sDamage = 1;
+         }
+
+         if ((WORD)sDamage >= wEnemyHP)
+         {
+            return TRUE;
+         }
+      }
+      else if (pAction->ActionType == kBattleActionAttack &&
+         PAL_PlayerCanAttackAll(wRole))
+      {
+         //
+         // 全体普通攻击：按实战顺序 {2,1,0,4,3} 伤害逐次减半估算（保守不计随机暴击）
+         //
+         int  division = 1;
+         BOOL fCritical = (gpGlobals->rgPlayerStatus[wRole][kStatusBravery] > 0);
+
+         for (k = 0; k < MAX_ENEMIES_IN_TEAM; k++)
+         {
+            INT e = index[k];
+
+            if (g_Battle.rgEnemy[e].wObjectID == 0 || e > g_Battle.wMaxEnemyIndex)
+            {
+               continue;
+            }
+
+            wDefense = g_Battle.rgEnemy[e].e.wDefense;
+            wDefense += (g_Battle.rgEnemy[e].e.wLevel + 6) * 4;
+
+            sDamage = PAL_CalcPhysicalAttackDamage(PAL_GetPlayerAttackStrength(wRole),
+               wDefense, g_Battle.rgEnemy[e].e.wPhysicalResistance);
+
+            if (fCritical)
+            {
+               sDamage *= 3;
+            }
+
+            sDamage /= division;
+
+            if (sDamage <= 0)
+            {
+               sDamage = 1;
+            }
+
+            if (e == iEnemyIndex && (WORD)sDamage >= wEnemyHP)
+            {
+               return TRUE;
+            }
+
+            division *= 2;
+         }
+      }
+   }
+
+   return FALSE;
+}
+
+INT
+PAL_BattleSelectAttackMagicTarget(
+   WORD wMagicObjectID,
+   WORD wCurPlayerIndex
+)
+/*++
+  Purpose:
+
+    Pick an enemy target automatically for a single-target offensive magic:
+    prefer an enemy that can be killed by one cast (the one with more
+    remaining HP among them), otherwise the one that will take the most
+    actual HP damage (resistances are already taken into account).
+    Enemies that will be killed by a teammate's group attack this turn are
+    given lower priority.
+
+  Parameters:
+
+    [IN]  wMagicObjectID - the object ID of the magic.
+
+    [IN]  wCurPlayerIndex - the index of the currently acting party member.
+
+  Return value:
+
+    The index of the selected enemy, or -1 if failed.
+
+--*/
+{
+   WORD wPlayerRole, wMagicNum, wMagicStrength, wDefense;
+   INT  i, iBest = -1, iBestScore = -1000000000;
+   SHORT sDamage;
+
+   if (wMagicObjectID == 0 || wMagicObjectID >= MAX_OBJECTS)
+   {
+      return PAL_BattleSelectAutoTarget();
+   }
+
+   if (wCurPlayerIndex > gpGlobals->wMaxPartyMemberIndex)
+   {
+      wCurPlayerIndex = 0;
+   }
+
+   wPlayerRole = gpGlobals->rgParty[wCurPlayerIndex].wPlayerRole;
+   wMagicNum = gpGlobals->g.rgObject[wMagicObjectID].magic.wMagicNumber;
+   wMagicStrength = PAL_GetPlayerMagicStrength(wPlayerRole);
+
+   for (i = 0; i <= g_Battle.wMaxEnemyIndex; i++)
+   {
+      INT  iScore;
+      BOOL fTeamKill;
+
+      if (g_Battle.rgEnemy[i].wObjectID == 0 || g_Battle.rgEnemy[i].e.wHealth == 0)
+      {
+         continue;
+      }
+
+      wDefense = g_Battle.rgEnemy[i].e.wDefense;
+      wDefense += (g_Battle.rgEnemy[i].e.wLevel + 6) * 4;
+
+      sDamage = PAL_CalcMagicDamageEx(wMagicStrength, wDefense,
+         g_Battle.rgEnemy[i].e.wElemResistance, g_Battle.rgEnemy[i].e.wPoisonResistance,
+         1, wMagicObjectID, 10.5f);
+
+      if (sDamage <= 0)
+      {
+         sDamage = 1;
+      }
+
+      //
+      // 本回合队友群攻就能杀死的小怪，降低优先级（避免把单体法术浪费在它身上）
+      //
+      fTeamKill = PAL_BattleTeammateAoeWillKillEnemy(wCurPlayerIndex, i);
+
+      if ((WORD)sDamage >= g_Battle.rgEnemy[i].e.wHealth)
+      {
+         //
+         // 能一击击杀：优先击杀，剩余 HP 越多（消灭的威胁越大）越优先
+         //
+         iScore = (fTeamKill ? 1000000 : 3000000) + (INT)g_Battle.rgEnemy[i].e.wHealth;
+      }
+      else
+      {
+         //
+         // 不能击杀：按实际造成的伤害排序（已考虑抗性）
+         //
+         iScore = (fTeamKill ? 0 : 2000000) + (INT)sDamage;
+      }
+
+      iScore = iScore * 2 + ((i == g_Battle.UI.iPrevEnemyTarget) ? 1 : 0);
+
+      if (iScore > iBestScore)
+      {
+         iBestScore = iScore;
+         iBest = i;
+      }
+   }
+
+   if (iBest == -1)
+   {
+      return PAL_BattleSelectAutoTarget();
+   }
+
+   return iBest;
+}
+
 SHORT
 PAL_CalcPhysicalAttackDamage(
    WORD           wAttackStrength,

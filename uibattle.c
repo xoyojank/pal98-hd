@@ -917,9 +917,14 @@ PAL_BattleUIUpdate(
             {
                g_Battle.UI.iSelectedIndex = -1;
             }
+            else if (gpGlobals->g.rgObject[w].magic.wFlags & kMagicFlagUsableToEnemy)
+            {
+               g_Battle.UI.iSelectedIndex =
+                  PAL_BattleSelectAttackMagicTarget(w, g_Battle.UI.wCurPlayerIndex);
+            }
             else
             {
-               g_Battle.UI.iSelectedIndex = PAL_BattleSelectAutoTarget();
+               g_Battle.UI.iSelectedIndex = PAL_BattleSelectSupportMagicTarget(w, g_Battle.UI.wCurPlayerIndex);
             }
          }
 
@@ -1206,32 +1211,16 @@ PAL_BattleUIUpdate(
                   }
                   else if (w & kMagicFlagUsableToEnemy)
                   {
-                     g_Battle.UI.iSelectedIndex = PAL_BattleSelectAutoTarget();
+                     g_Battle.UI.iSelectedIndex =
+                        PAL_BattleSelectAttackMagicTarget(wReqMagic, g_Battle.UI.wCurPlayerIndex);
                   }
                   else
                   {
                      //
-                     // 单体辅助 / 治疗：自动挑体力比例最低的队友，自己兜底
+                     // 单体辅助 / 治疗 / 复活 / 解除状态：按法术效果智能选目标
                      //
-                     int iBest = g_Battle.UI.wCurPlayerIndex;
-                     int iBestRatio = 0x7FFFFFFF;
-
-                     for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
-                     {
-                        WORD wR = gpGlobals->rgParty[i].wPlayerRole;
-                        WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wR];
-                        int  iRatio = (wMaxHP > 0)
-                           ? (int)((long long)gpGlobals->g.PlayerRoles.rgwHP[wR] * 1000 / wMaxHP)
-                           : 0;
-
-                        if (iRatio < iBestRatio)
-                        {
-                           iBestRatio = iRatio;
-                           iBest = i;
-                        }
-                     }
-
-                     g_Battle.UI.iSelectedIndex = iBest;
+                     g_Battle.UI.iSelectedIndex =
+                        PAL_BattleSelectSupportMagicTarget(wReqMagic, g_Battle.UI.wCurPlayerIndex);
                   }
 
                   PAL_BattleCommitAction(FALSE);
@@ -1349,9 +1338,14 @@ PAL_BattleUIUpdate(
                   {
                      g_Battle.UI.iSelectedIndex = -1;
                   }
+                  else if (gpGlobals->g.rgObject[w].magic.wFlags & kMagicFlagUsableToEnemy)
+                  {
+                     g_Battle.UI.iSelectedIndex =
+                        PAL_BattleSelectAttackMagicTarget(w, g_Battle.UI.wCurPlayerIndex);
+                  }
                   else
                   {
-                     g_Battle.UI.iSelectedIndex = PAL_BattleSelectAutoTarget();
+                     g_Battle.UI.iSelectedIndex = PAL_BattleSelectSupportMagicTarget(w, g_Battle.UI.wCurPlayerIndex);
                   }
                }
 

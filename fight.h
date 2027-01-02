@@ -47,9 +47,34 @@ PAL_BattleSelectAutoTarget(
 );
 
 INT
+FIGHT_DetectMagicTargetChange(
+   WORD wMagicNum,
+   INT  sTarget
+);
+
+INT
 PAL_BattleEstimateMagicDamage(
    WORD     wPlayerRole,
    WORD     wMagicObjectID
+);
+
+INT
+PAL_BattleSelectSupportMagicTarget(
+   WORD     wMagicObjectID,
+   WORD     wCurPlayerIndex
+);
+
+INT
+PAL_BattleSelectAttackMagicTarget(
+   WORD     wMagicObjectID,
+   WORD     wCurPlayerIndex
+);
+
+SHORT
+PAL_CalcPhysicalAttackDamage(
+   WORD     wAttackStrength,
+   WORD     wDefense,
+   WORD     wAttackResistance
 );
 
 #ifndef PAL_CLASSIC
