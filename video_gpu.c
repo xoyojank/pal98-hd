@@ -2113,6 +2113,13 @@ VIDEO_GPU_ApplyWave(
    {
       SDL_Rect  all = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
       SDL_Point origin = { 0, 0 };
+
+      // PAL_ApplyWave stores its negative half as width minus the offset for the indexed layer.
+      // HD interpolates adjacent offsets before wrapping, so give it signed values to avoid horizontal streaks.
+      for (i = 16; i < 32; i++)
+      {
+         params.wave[i] -= pSurface->w;
+      }
       VIDEO_GPU_HDCopy(pTarget->pHD, &all, gHD.pScratch, &origin);
       VIDEO_GPU_HDRunEffect(pTarget->pHD, gHD.pScratch, &params);
    }
