@@ -1657,7 +1657,8 @@ VIDEO_GPU_HDPrepareRLE(
    const BYTE *pRLE = lpBitmapRLE;
    size_t      len;
    Uint64      key;
-   HDENTRY    *pEntry;
+   HDENTRY    *pEntry = NULL;
+   BOOL        fMapSoft = FALSE;
 
    gHD.fPending = FALSE;
 
@@ -1694,12 +1695,30 @@ VIDEO_GPU_HDPrepareRLE(
    key = VIDEO_GPU_HDHash(pRLE, len);
    VIDEO_GPU_HDDump(key, "rle", pRLE, len, uiWidth, uiHeight);
 
-   pEntry = VIDEO_GPU_HDFind(key, uiWidth, uiHeight, TRUE);
+   // Map-specific translucent effects reuse the sprite edge blend pass. Keep their atlas keys
+   // separate from global sprite replacements so shared animations retain their usual art elsewhere.
+   if (pDst == gpScreen && gHD.pGlyphEdgePipeline != NULL && gHDMap.iLoaded >= 0 && !gpGlobals->fInBattle)
+   {
+      LPCPALMAP pMap = PAL_GetCurrentMap();
+      if (pMap != NULL && pMap->iMapNum == gHDMap.iLoaded)
+      {
+         Uint64 mapKey = key ^ (0x504F4F4C00000000ULL + ((Uint64)pMap->iMapNum << 32));
+         pEntry = VIDEO_GPU_HDFind(mapKey, uiWidth, uiHeight, TRUE);
+         fMapSoft = pEntry != NULL;
+      }
+   }
+   if (pEntry == NULL)
+   {
+      pEntry = VIDEO_GPU_HDFind(key, uiWidth, uiHeight, TRUE);
+   }
    if (pEntry != NULL)
    {
       gHD.fPending = TRUE;
       gHD.bPending = 1;
-      gHD.fPendingSoft = (pEntry->state == kHDDigit);
+      gHD.fPendingSoft = fMapSoft;
+#if defined(PAL_HD_SOFT_TEXT) && PAL_HD_SOFT_TEXT
+      gHD.fPendingSoft |= (pEntry->state == kHDDigit);
+#endif
       gHD.fPendingFlat = (pEntry->state == kHDPanel || pEntry->state == kHDDigit);
       gHD.wPendingX = pEntry->x;
       gHD.wPendingY = pEntry->y;
@@ -3177,7 +3196,10 @@ VIDEO_GPU_HDSoft(
    int i
 )
 {
-   return (gHD.pInstances[i].hd & 15) == 3 || (gHD.pInstances[i].hd & 64) != 0;
+#if defined(PAL_HD_SOFT_TEXT) && PAL_HD_SOFT_TEXT
+   if ((gHD.pInstances[i].hd & 15) == 3) return TRUE;
+#endif
+   return (gHD.pInstances[i].hd & 64) != 0;
 }
 
 static VOID
@@ -3882,7 +3904,8 @@ VIDEO_GPU_HDCreateSpritePipeline(
    SDL_GPUGraphicsPipeline          *pPipeline = NULL;
    SDL_GPUShader *pVertexShader = VIDEO_GPU_HD_SHADER(sprite_hd_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
    SDL_GPUShader *pFragmentShader = fGlyphEdge ?
-      VIDEO_GPU_CreateShader(glyph_edge_frag_spv, sizeof(glyph_edge_frag_spv), NULL, 0, NULL, 0, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0) :
+      VIDEO_GPU_HDShader(glyph_edge_frag_spv, sizeof(glyph_edge_frag_spv), NULL, 0,
+         HD_DXIL_BLOB(glyph_edge_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0) :
       VIDEO_GPU_HD_SHADER(sprite_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0);
 
    if (pVertexShader != NULL && pFragmentShader != NULL)
@@ -3940,6 +3963,10 @@ VIDEO_GPU_HDCreateSpritePipeline(
       info.target_info.color_target_descriptions = &target;
       info.target_info.num_color_targets = 1;
       pPipeline = SDL_CreateGPUGraphicsPipeline(gGPU.pDevice, &info);
+   }
+   if (fGlyphEdge && pPipeline == NULL)
+   {
+      UTIL_LogOutput(LOGLEVEL_WARNING, "[HD] translucent sprite pipeline unavailable: %s\n", SDL_GetError());
    }
    SDL_ReleaseGPUShader(gGPU.pDevice, pVertexShader);
    SDL_ReleaseGPUShader(gGPU.pDevice, pFragmentShader);
@@ -4008,12 +4035,16 @@ VIDEO_GPU_HDInit(
    h = SCREEN_HEIGHT * gHD.iScale;
 
    gHD.pSpritePipeline = VIDEO_GPU_HDCreateSpritePipeline(FALSE);
-#if defined(PAL_HD_SOFT_TEXT) && PAL_HD_SOFT_TEXT
-   if (SDL_GetGPUShaderFormats(gGPU.pDevice) & SDL_GPU_SHADERFORMAT_SPIRV)
    {
-      gHD.pGlyphEdgePipeline = VIDEO_GPU_HDCreateSpritePipeline(TRUE);
-   }
+      SDL_GPUShaderFormat blendFormats = SDL_GPU_SHADERFORMAT_SPIRV;
+#ifdef PAL_HAS_HD_PACK
+      blendFormats |= SDL_GPU_SHADERFORMAT_DXIL;
 #endif
+      if (SDL_GetGPUShaderFormats(gGPU.pDevice) & blendFormats)
+      {
+         gHD.pGlyphEdgePipeline = VIDEO_GPU_HDCreateSpritePipeline(TRUE);
+      }
+   }
    gHD.pEffectPipeline = VIDEO_GPU_CreatePipeline(
       VIDEO_GPU_HD_SHADER(effect_hd_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, FALSE);
    gHD.pPresentPipeline = VIDEO_GPU_CreatePipeline(
