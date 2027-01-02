@@ -764,8 +764,7 @@ PAL_BattleUIThrowItem(
 
 static WORD
 PAL_BattleUIPickAutoMagic(
-   WORD          wPlayerRole,
-   WORD          wRandomRange
+   WORD          wPlayerRole
 )
 /*++
   Purpose:
@@ -776,8 +775,6 @@ PAL_BattleUIPickAutoMagic(
 
     [IN]  wPlayerRole - the player role ID.
 
-    [IN]  wRandomRange - the range of the magic power.
-
   Return value:
 
     The object ID of the selected magic. 0 for physical attack.
@@ -785,7 +782,7 @@ PAL_BattleUIPickAutoMagic(
 --*/
 {
    WORD             wMagic = 0, w, wMagicNum;
-   int              i, iMaxPower = 0, iPower;
+   int              i, iMaxDamage = 0, iDamage;
 
    if (gpGlobals->rgPlayerStatus[wPlayerRole][kStatusSilence] != 0)
    {
@@ -812,12 +809,14 @@ PAL_BattleUIPickAutoMagic(
          continue;
       }
 
-      iPower = (SHORT)(gpGlobals->g.lprgMagic[wMagicNum].wBaseDamage) +
-         RandomLong(0, wRandomRange);
+      //
+      // rank by the estimated total HP damage to all living enemies
+      //
+      iDamage = PAL_BattleEstimateMagicDamage(wPlayerRole, w);
 
-      if (iPower > iMaxPower)
+      if (iDamage > iMaxDamage)
       {
-         iMaxPower = iPower;
+         iMaxDamage = iDamage;
          wMagic = w;
       }
    }
@@ -902,7 +901,7 @@ PAL_BattleUIUpdate(
 
       if (g_Battle.UI.state != kBattleUIWait)
       {
-         w = PAL_BattleUIPickAutoMagic(gpGlobals->rgParty[g_Battle.UI.wCurPlayerIndex].wPlayerRole, 9999);
+         w = PAL_BattleUIPickAutoMagic(gpGlobals->rgParty[g_Battle.UI.wCurPlayerIndex].wPlayerRole);
 
          if (w == 0)
          {
@@ -1326,7 +1325,7 @@ PAL_BattleUIUpdate(
             }
             else if (g_InputState.dwKeyPress & kKeyForce)
             {
-               w = PAL_BattleUIPickAutoMagic(gpGlobals->rgParty[g_Battle.UI.wCurPlayerIndex].wPlayerRole, 60);
+               w = PAL_BattleUIPickAutoMagic(gpGlobals->rgParty[g_Battle.UI.wCurPlayerIndex].wPlayerRole);
 
                if (w == 0)
                {

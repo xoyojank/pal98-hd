@@ -171,18 +171,19 @@ PAL_CalcBaseDamage(
 }
 
 static SHORT
-PAL_CalcMagicDamage(
+PAL_CalcMagicDamageEx(
    WORD             wMagicStrength,
    WORD             wDefense,
    const WORD       rgwElementalResistance[NUM_MAGIC_ELEMENTAL],
    WORD             wPoisonResistance,
    WORD             wResistanceMultiplier,
-   WORD             wMagicID
+   WORD             wMagicID,
+   FLOAT            flStrengthMultiplier
 )
 /*++
    Purpose:
 
-     Calculate the damage of magic.
+     Calculate the damage of magic with a given magic strength multiplier.
 
    Parameters:
 
@@ -198,6 +199,8 @@ PAL_CalcMagicDamage(
 
      [IN]  wMagicID - object ID of the magic.
 
+     [IN]  flStrengthMultiplier - multiplier applied to magic strength (percent).
+
    Return value:
 
      The damage value of the magic attack.
@@ -212,7 +215,7 @@ PAL_CalcMagicDamage(
    //
    // Formula courtesy of palxex and shenyanduxing
    //
-   wMagicStrength *= RandomFloat(10, 11);
+   wMagicStrength *= flStrengthMultiplier;
    wMagicStrength /= 10;
 
    sDamage = PAL_CalcBaseDamage(wMagicStrength, wDefense);
@@ -247,6 +250,124 @@ PAL_CalcMagicDamage(
    }
 
    return sDamage;
+}
+
+static SHORT
+PAL_CalcMagicDamage(
+   WORD             wMagicStrength,
+   WORD             wDefense,
+   const WORD       rgwElementalResistance[NUM_MAGIC_ELEMENTAL],
+   WORD             wPoisonResistance,
+   WORD             wResistanceMultiplier,
+   WORD             wMagicID
+)
+{
+   return PAL_CalcMagicDamageEx(wMagicStrength, wDefense, rgwElementalResistance,
+      wPoisonResistance, wResistanceMultiplier, wMagicID, RandomFloat(10, 11));
+}
+
+INT
+PAL_BattleEstimateMagicDamage(
+   WORD wPlayerRole,
+   WORD wMagicObjectID
+)
+/*++
+   Purpose:
+
+     Estimate the total HP damage a magic will deal to all living enemies,
+     taking into account the magic's range (single target or all enemies),
+     elemental/poison resistance, battlefield effect and remaining HP of
+     each enemy (overkill damage is not counted).
+
+   Parameters:
+
+     [IN]  wPlayerRole - the player role ID.
+
+     [IN]  wMagicObjectID - the object ID of the magic.
+
+   Return value:
+
+     The estimated total HP damage. 0 if the magic deals no damage.
+
+--*/
+{
+   WORD   wMagicNum, wType, wFlags, wMagicStrength, wDefense;
+   INT    sTarget, i, iTotal = 0;
+   SHORT  sDamage;
+
+   if (wMagicObjectID == 0 || wMagicObjectID >= MAX_OBJECTS)
+   {
+      return 0;
+   }
+
+   wMagicNum = gpGlobals->g.rgObject[wMagicObjectID].magic.wMagicNumber;
+   wType = gpGlobals->g.lprgMagic[wMagicNum].wType;
+   wFlags = gpGlobals->g.rgObject[wMagicObjectID].magic.wFlags;
+
+   //
+   // only offensive magics with positive base damage count
+   //
+   if ((SHORT)(gpGlobals->g.lprgMagic[wMagicNum].wBaseDamage) <= 0)
+   {
+      return 0;
+   }
+
+   if (wType == kMagicTypeApplyToPlayer ||
+      wType == kMagicTypeApplyToParty ||
+      wType == kMagicTypeTrance)
+   {
+      return 0;
+   }
+
+   //
+   // pick the target in the same way as the automatic cast does
+   //
+   if (wFlags & kMagicFlagApplyToAll)
+   {
+      sTarget = -1;
+   }
+   else
+   {
+      sTarget = PAL_BattleSelectAutoTarget();
+   }
+
+   sTarget = FIGHT_DetectMagicTargetChange(wMagicNum, sTarget);
+
+   wMagicStrength = PAL_GetPlayerMagicStrength(wPlayerRole);
+
+   for (i = 0; i <= g_Battle.wMaxEnemyIndex; i++)
+   {
+      if (g_Battle.rgEnemy[i].wObjectID == 0 || g_Battle.rgEnemy[i].e.wHealth == 0)
+      {
+         continue;
+      }
+
+      if (sTarget != -1 && i != sTarget)
+      {
+         continue;
+      }
+
+      wDefense = g_Battle.rgEnemy[i].e.wDefense;
+      wDefense += (g_Battle.rgEnemy[i].e.wLevel + 6) * 4;
+
+      sDamage = PAL_CalcMagicDamageEx(wMagicStrength, wDefense,
+         g_Battle.rgEnemy[i].e.wElemResistance, g_Battle.rgEnemy[i].e.wPoisonResistance,
+         1, wMagicObjectID, 10.5f);
+
+      if (sDamage <= 0)
+      {
+         sDamage = 1;
+      }
+
+      if ((WORD)sDamage > g_Battle.rgEnemy[i].e.wHealth)
+      {
+         sDamage = (SHORT)g_Battle.rgEnemy[i].e.wHealth;
+      }
+
+      iTotal += sDamage;
+   }
+
+   return iTotal;
 }
 
 SHORT

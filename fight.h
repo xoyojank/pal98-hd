@@ -46,6 +46,12 @@ PAL_BattleSelectAutoTarget(
    VOID
 );
 
+INT
+PAL_BattleEstimateMagicDamage(
+   WORD     wPlayerRole,
+   WORD     wMagicObjectID
+);
+
 #ifndef PAL_CLASSIC
 
 VOID
