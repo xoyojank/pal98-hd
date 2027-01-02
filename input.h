@@ -32,7 +32,7 @@ typedef struct tagPALINPUTSTATE
    DWORD                  dwKeyOrder[4];
    DWORD                  dwKeyMaxCount;
 #if PAL_HAS_JOYSTICKS
-   int                    axisX,axisY;
+   int                    axisX,axisY;         // 摇杆原始轴值（X 右正、Y 下正，含死区外的全部偏转）
    BOOL                   joystickNeedUpdate;
 #endif
 #if defined(PAL_CLICK_MOVE) && PAL_CLICK_MOVE

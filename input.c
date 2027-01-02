@@ -911,38 +911,16 @@ PAL_JoystickEventFilter(
       {
       case 0:
          //
-         // X axis
+         // X axis（保存原始值，方向由 PAL_UpdateJoyStickState 按主轴判定）
          //
-         if (lpEvent->jaxis.value > 3200)
-         {
-            g_InputState.axisX = 1;
-         }
-         else if (lpEvent->jaxis.value < -3200)
-         {
-            g_InputState.axisX = -1;
-         }
-         else
-         {
-            g_InputState.axisX = 0;
-         }
+         g_InputState.axisX = lpEvent->jaxis.value;
          break;
 
       case 1:
          //
          // Y axis
          //
-         if (lpEvent->jaxis.value > 3200)
-         {
-            g_InputState.axisY = 1;
-         }
-         else if (lpEvent->jaxis.value < -3200)
-         {
-            g_InputState.axisY = -1;
-         }
-         else
-         {
-            g_InputState.axisY = 0;
-         }
+         g_InputState.axisY = lpEvent->jaxis.value;
          break;
       }
       break;
@@ -1115,21 +1093,57 @@ VOID
       [kDirNorth] = kKeyUp
    };
 
-   if( g_InputState.axisX == 1 && g_InputState.axisY >= 0 )
    {
-      newDir = kDirEast;
-   }
-   else if( g_InputState.axisX == -1 && g_InputState.axisY <= 0 )
-   {
-      newDir = kDirWest;
-   }
-   else if( g_InputState.axisY == 1 && g_InputState.axisX <= 0 )
-   {
-      newDir = kDirSouth;
-   }
-   else if( g_InputState.axisY == -1 && g_InputState.axisX >= 0 )
-   {
-      newDir = kDirNorth;
+      //
+      // 斜推时按主轴归属，不做斜方向：两个轴都超过死区时，谁偏得多算谁，
+      // 并给当前方向留一点回滞，免得推到 45° 附近左右来回跳。
+      // 菜单（道具等）只认单个方向键，按 X 优先或斜向条件会把上/下推成左/右。
+      //
+      const int ix = g_InputState.axisX, iy = g_InputState.axisY;
+      const int ax = (ix < 0) ? -ix : ix;
+      const int ay = (iy < 0) ? -iy : iy;
+      const BOOL fX = (ax > 3200);
+      const BOOL fY = (ay > 3200);
+      BOOL fHoriz = FALSE;
+
+      if (fX || fY)
+      {
+         if (fX && !fY)
+         {
+            fHoriz = TRUE;
+         }
+         else if (!fX && fY)
+         {
+            fHoriz = FALSE;
+         }
+         else
+         {
+            const BOOL fWasHoriz = (lastAxisDir == kDirEast || lastAxisDir == kDirWest);
+            const BOOL fWasVert = (lastAxisDir == kDirNorth || lastAxisDir == kDirSouth);
+
+            if (fWasHoriz && ax * 4 >= ay * 3)
+            {
+               fHoriz = TRUE;
+            }
+            else if (fWasVert && ay * 4 >= ax * 3)
+            {
+               fHoriz = FALSE;
+            }
+            else
+            {
+               fHoriz = (ax >= ay);
+            }
+         }
+
+         if (fHoriz)
+         {
+            newDir = (ix > 0) ? kDirEast : kDirWest;
+         }
+         else
+         {
+            newDir = (iy > 0) ? kDirSouth : kDirNorth;
+         }
+      }
    }
 
    if (newDir != lastAxisDir) {
