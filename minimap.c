@@ -2050,6 +2050,51 @@ MM_DrawTag(
 }
 
 //
+// 在指定区域内按行流式画一个状态标签：放不下就换行，整块区域都放不下返回 FALSE。
+// 标签比区域还宽时自动缩小字号，避免压到旁边的法术按钮区域。
+//
+static BOOL
+MM_FlowTag(
+   LPCWSTR        pszText,
+   int           *piX,
+   int           *piY,
+   int            iX0,
+   int            iMaxX,
+   int            iMaxY,
+   int            iScale,
+   Uint32         rgbaFill,
+   Uint32         rgbaEdge,
+   Uint32         rgbaText
+)
+{
+   int iSc = iScale;
+   int w;
+
+   while (iSc > 1 && MM_TextWidthW(pszText, iSc) + iSc * 6 > iMaxX - iX0)
+   {
+      iSc--;
+   }
+
+   w = MM_TextWidthW(pszText, iSc) + iSc * 6;
+
+   if (*piX + w > iMaxX && *piX > iX0)
+   {
+      *piX = iX0;
+      *piY += 16 * iScale + iScale * 6 + iScale * 2;
+   }
+
+   if (*piY + 16 * iSc + iSc * 6 > iMaxY)
+   {
+      return FALSE;
+   }
+
+   MM_DrawTag(pszText, *piX, *piY, iSc, rgbaFill, rgbaEdge, rgbaText);
+   *piX += w + iScale * 2;
+
+   return TRUE;
+}
+
+//
 // 行动顺序：谁先动。
 //   · 执行阶段：直接读游戏排好的 g_Battle.ActionQueue——已经动过的灰掉，正在动的高亮；
 //     阵亡的单位（敌人 wObjectID==0，或我方体力为 0 且无傀儡）不进队列，后面的人立刻补位，
@@ -2237,21 +2282,13 @@ MM_DrawOrderBar(
    int           n = MM_BuildOrder(rg, MM_ORDER_MAX);
    int           iPad = iScale * 3;
    int           iItemH = 16 * iScale + iPad * 2;
-   int           iTitleH = 16 * iScale + iScale * 2;
    int           iGap = iScale * 2;
    int           iMinW = 16 * iScale * 2 + iPad * 2;
    int           iItemW, iCurX = x, i, nFit;
-   BOOL          fQueue = FALSE;
-
-#ifdef PAL_CLASSIC
-   fQueue = (g_Battle.Phase == kBattlePhasePerformAction);
-#endif
-
-   MM_DrawTextW(fQueue ? L"行动顺序" : L"行动顺序（按身法预估）", x, y, iScale, rgbaHead, 0);
 
    if (n <= 0)
    {
-      return iTitleH;
+      return 0;
    }
 
    //
@@ -2266,8 +2303,6 @@ MM_DrawOrderBar(
       if (nFit < 1) nFit = 1;
       if (nFit < n) n = nFit;
    }
-
-   y += iTitleH + iScale;
 
    for (i = 0; i < n; i++)
    {
@@ -2341,7 +2376,7 @@ MM_DrawOrderBar(
       iCurX += iItemW + iGap;
    }
 
-   return iTitleH + iScale + iItemH;
+   return iItemH;
 }
 
 static VOID
@@ -2352,7 +2387,7 @@ MM_RenderBattle(
    const int W = g_mm.iOutW, H = g_mm.iOutH;
    int       iRef = (W < H) ? W : H;
    int       iMargin = iRef / 20, iBorder = 0;
-   int       iScaleTag, iScaleOrder, iTagH, iLineH, iFace, iCardH, iParty, nPlayers, i;
+   int       iScaleTag, iScaleOrder, iFace, iCardH, iParty, nPlayers, i;
    int       iOrderH, iTop;
    BOOL      fParchment = FALSE;
    Uint32    rgbaTextShadow, rgbaHead, rgbaDim;
@@ -2483,9 +2518,6 @@ MM_RenderBattle(
    if (iScaleOrder < 1) iScaleOrder = 1;
    if (iScaleOrder > 5) iScaleOrder = 5;
 
-   iTagH = 16 * iScaleTag + iScaleTag * 6;
-   iLineH = iTagH + iScaleTag * 3;
-
    nPlayers = gpGlobals->wMaxPartyMemberIndex + 1;
    if (nPlayers < 1) nPlayers = 1;
    if (nPlayers > MAX_PLAYERS_IN_PARTY) nPlayers = MAX_PLAYERS_IN_PARTY;
@@ -2515,10 +2547,10 @@ MM_RenderBattle(
       int  y = iTop + iParty * iCardH;
       int  tx = iMargin + iFace + iRef / 40;
       int  iMaxX = W - iMargin;
-      int  iTagX = tx, iTagY, iTagBottom;
+      int  iBtnBottom;
       int  nTags = 0;
       int  iScaleBtn, iPad, iBtnH, iBtnGapX, iBtnGapY, iBtnX, iBtnY;
-      BOOL fAnyBtn = FALSE;
+      int  iScaleSt, iStX0, iStMaxX, iStXCur, iStYCur, iStBottom;
       BOOL fSilence = (gpGlobals->rgPlayerStatus[wRole][kStatusSilence] != 0);
       BOOL fMyTurn = (g_Battle.UI.state == kBattleUISelectMove &&
          g_Battle.UI.MenuState == kBattleMenuMain &&
@@ -2625,7 +2657,7 @@ MM_RenderBattle(
       iBtnGapY = iScaleBtn;
       iBtnX = tx;
       iBtnY = y;
-      iTagBottom = y + iCardH - iScaleTag * 2;
+      iBtnBottom = y + iCardH - iScaleTag * 2;
 
       for (s = 0; s < nSpell; s++)
       {
@@ -2639,7 +2671,7 @@ MM_RenderBattle(
             iBtnX = tx;
             iBtnY += iBtnH + iBtnGapY;
          }
-         if (iBtnY + iBtnH > iTagBottom)
+         if (iBtnY + iBtnH > iBtnBottom)
          {
             break;      // 这张卡放不下了
          }
@@ -2679,17 +2711,24 @@ MM_RenderBattle(
             pBtn->wMagic = rgwSpell[s];
          }
 
-         fAnyBtn = TRUE;
          iBtnX += iBtnW + iBtnGapX;
       }
 
-      if (fAnyBtn)
+      //
+      // 角色状态（阵亡 / 增益减益 / 毒 / 防御）：画在头像下方的左栏里，
+      // 不占用右侧的法术快捷键区域
+      //
+      iStX0 = iMargin;
+      iStMaxX = tx - iScaleTag;
+      iStBottom = y + iCardH - iScaleTag * 2;
+      iStXCur = iStX0;
+      iStYCur = y + iFace + iScaleTag * 2;
+
+      iScaleSt = iScaleTag;
+      while (iScaleSt > 1 &&
+         MM_TextWidthW(L"勇猛999回合", iScaleSt) + iScaleSt * 6 > iStMaxX - iStX0)
       {
-         iTagY = iBtnY + iBtnH + iScaleTag;
-      }
-      else
-      {
-         iTagY = y;
+         iScaleSt--;
       }
 
       //
@@ -2697,18 +2736,9 @@ MM_RenderBattle(
       //
       if (fDead)
       {
-         int w = MM_TextWidthW(L"阵亡", iScaleTag) + iScaleTag * 6;
-
-         if (iTagX + w > iMaxX)
+         if (MM_FlowTag(L"阵亡", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+            rgbaDeadFill, rgbaDeadEdge, rgbaDeadText))
          {
-            iTagX = tx;
-            iTagY += iLineH;
-         }
-
-         if (iTagY + iTagH <= iTagBottom)
-         {
-            MM_DrawTag(L"阵亡", iTagX, iTagY, iScaleTag, rgbaDeadFill, rgbaDeadEdge, rgbaDeadText);
-            iTagX += w + iScaleTag * 3;
             nTags++;
          }
       }
@@ -2720,7 +2750,7 @@ MM_RenderBattle(
       {
          WORD  wLeft = gpGlobals->rgPlayerStatus[wRole][s_rgStatusName[i].iStatus];
          WCHAR szTag[32];
-         int   w;
+         Uint32 rgbaFill, rgbaEdge, rgbaText;
 
          if (wLeft == 0)
          {
@@ -2733,32 +2763,28 @@ MM_RenderBattle(
          }
          else
          {
-            PAL_swprintf(szTag, sizeof(szTag) / sizeof(WCHAR), L"%ls %d回合", s_rgStatusName[i].pszName, wLeft);
-         }
-
-         w = MM_TextWidthW(szTag, iScaleTag) + iScaleTag * 6;
-
-         if (iTagX + w > iMaxX)
-         {
-            iTagX = tx;
-            iTagY += iLineH;
-         }
-
-         if (iTagY + iTagH > iTagBottom)
-         {
-            break;      // 这张卡放不下了
+            PAL_swprintf(szTag, sizeof(szTag) / sizeof(WCHAR), L"%ls%d回合", s_rgStatusName[i].pszName, wLeft);
          }
 
          if (s_rgStatusName[i].fBuff)
          {
-            MM_DrawTag(szTag, iTagX, iTagY, iScaleTag, rgbaBuffFill, rgbaBuffEdge, rgbaBuffText);
+            rgbaFill = rgbaBuffFill;
+            rgbaEdge = rgbaBuffEdge;
+            rgbaText = rgbaBuffText;
          }
          else
          {
-            MM_DrawTag(szTag, iTagX, iTagY, iScaleTag, rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText);
+            rgbaFill = rgbaDebuffFill;
+            rgbaEdge = rgbaDebuffEdge;
+            rgbaText = rgbaDebuffText;
          }
 
-         iTagX += w + iScaleTag * 3;
+         if (!MM_FlowTag(szTag, &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+            rgbaFill, rgbaEdge, rgbaText))
+         {
+            break;      // 这张卡放不下了
+         }
+
          nTags++;
       }
 
@@ -2770,7 +2796,7 @@ MM_RenderBattle(
          WORD  wPoison = gpGlobals->rgPoisonStatus[i][iParty].wPoisonID;
          LPCWSTR pszName;
          Uint32 rgbaPoison, rgbaPoisonFill;
-         int    w, idx;
+         int    idx;
 
          if (wPoison == 0 || wPoison >= MAX_OBJECTS ||
             gpGlobals->g.rgObject[wPoison].poison.wPoisonLevel > 3)
@@ -2795,21 +2821,12 @@ MM_RenderBattle(
             rgbaPoisonFill = rgbaDebuffFill;
          }
 
-         w = MM_TextWidthW(pszName, iScaleTag) + iScaleTag * 6;
-
-         if (iTagX + w > iMaxX)
-         {
-            iTagX = tx;
-            iTagY += iLineH;
-         }
-
-         if (iTagY + iTagH > iTagBottom)
+         if (!MM_FlowTag(pszName, &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+            rgbaPoisonFill, rgbaPoison, rgbaPoison))
          {
             break;
          }
 
-         MM_DrawTag(pszName, iTagX, iTagY, iScaleTag, rgbaPoisonFill, rgbaPoison, rgbaPoison);
-         iTagX += w + iScaleTag * 3;
          nTags++;
       }
 
@@ -2818,25 +2835,26 @@ MM_RenderBattle(
       //
       if (iParty < MAX_PLAYERS_IN_PARTY && g_Battle.rgPlayer[iParty].fDefending)
       {
-         int w = MM_TextWidthW(L"防御", iScaleTag) + iScaleTag * 6;
-
-         if (iTagX + w > iMaxX)
+         if (MM_FlowTag(L"防御", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+            rgbaGuardFill, rgbaGuardEdge, rgbaGuardText))
          {
-            iTagX = tx;
-            iTagY += iLineH;
-         }
-
-         if (iTagY + iTagH <= iTagBottom)
-         {
-            MM_DrawTag(L"防御", iTagX, iTagY, iScaleTag, rgbaGuardFill, rgbaGuardEdge, rgbaGuardText);
-            iTagX += w + iScaleTag * 3;
             nTags++;
          }
       }
 
-      if (nTags == 0 && iTagY + 16 * iScaleTag <= iTagBottom)
+      if (nTags == 0)
       {
-         MM_DrawTextW(L"状态正常", tx, iTagY + iScaleTag * 3, iScaleTag, rgbaDim, rgbaTextShadow);
+         int iSc = iScaleSt;
+
+         while (iSc > 1 && MM_TextWidthW(L"状态正常", iSc) > iStMaxX - iStX0)
+         {
+            iSc--;
+         }
+
+         if (iStYCur + 16 * iSc <= iStBottom)
+         {
+            MM_DrawTextW(L"状态正常", iStX0, iStYCur + iSc * 3, iSc, rgbaDim, rgbaTextShadow);
+         }
       }
    }
 }
