@@ -782,7 +782,7 @@ PAL_BattleUIPickAutoMagic(
 --*/
 {
    WORD             wMagic = 0, w, wMagicNum;
-   int              i, iMaxDamage = 0, iDamage;
+   int              i, iMaxDamage = 0, iMaxRawDamage = 0, iDamage, iRawDamage;
 
    if (gpGlobals->rgPlayerStatus[wPlayerRole][kStatusSilence] != 0)
    {
@@ -810,13 +810,17 @@ PAL_BattleUIPickAutoMagic(
       }
 
       //
-      // rank by the estimated total HP damage to all living enemies
+      // rank by the estimated total HP damage to all living enemies;
+      // when several spells would all overkill the same target(s), prefer
+      // the one with the higher uncapped damage instead of the first one
       //
-      iDamage = PAL_BattleEstimateMagicDamage(wPlayerRole, w);
+      iDamage = PAL_BattleEstimateMagicDamage(wPlayerRole, w, &iRawDamage);
 
-      if (iDamage > iMaxDamage)
+      if (iDamage > iMaxDamage ||
+          (iDamage == iMaxDamage && iDamage > 0 && iRawDamage > iMaxRawDamage))
       {
          iMaxDamage = iDamage;
+         iMaxRawDamage = iRawDamage;
          wMagic = w;
       }
    }

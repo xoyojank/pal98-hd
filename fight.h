@@ -55,7 +55,8 @@ FIGHT_DetectMagicTargetChange(
 INT
 PAL_BattleEstimateMagicDamage(
    WORD     wPlayerRole,
-   WORD     wMagicObjectID
+   WORD     wMagicObjectID,
+   INT     *piRawTotal
 );
 
 INT

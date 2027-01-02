@@ -269,7 +269,8 @@ PAL_CalcMagicDamage(
 INT
 PAL_BattleEstimateMagicDamage(
    WORD wPlayerRole,
-   WORD wMagicObjectID
+   WORD wMagicObjectID,
+   INT  *piRawTotal
 )
 /*++
    Purpose:
@@ -285,6 +286,10 @@ PAL_BattleEstimateMagicDamage(
 
      [IN]  wMagicObjectID - the object ID of the magic.
 
+     [OUT] piRawTotal - optional; receives total damage before capping each
+                        enemy at its remaining HP (used to break ties when
+                        several spells would all overkill the same target).
+
    Return value:
 
      The estimated total HP damage. 0 if the magic deals no damage.
@@ -292,8 +297,13 @@ PAL_BattleEstimateMagicDamage(
 --*/
 {
    WORD   wMagicNum, wType, wFlags, wMagicStrength, wDefense;
-   INT    sTarget, i, iTotal = 0;
+   INT    sTarget, i, iTotal = 0, iRawTotal = 0;
    SHORT  sDamage;
+
+   if (piRawTotal != NULL)
+   {
+      *piRawTotal = 0;
+   }
 
    if (wMagicObjectID == 0 || wMagicObjectID >= MAX_OBJECTS)
    {
@@ -359,12 +369,19 @@ PAL_BattleEstimateMagicDamage(
          sDamage = 1;
       }
 
+      iRawTotal += sDamage;
+
       if ((WORD)sDamage > g_Battle.rgEnemy[i].e.wHealth)
       {
          sDamage = (SHORT)g_Battle.rgEnemy[i].e.wHealth;
       }
 
       iTotal += sDamage;
+   }
+
+   if (piRawTotal != NULL)
+   {
+      *piRawTotal = iRawTotal;
    }
 
    return iTotal;
