@@ -3277,9 +3277,43 @@ MM_RenderBattle(
             {
                int r = pPal[idx].r, g = pPal[idx].g, b = pPal[idx].b;
                int pr = (rgbaPaper >> 16) & 0xFF, pg = (rgbaPaper >> 8) & 0xFF, pb = rgbaPaper & 0xFF;
+               int mx = r;
 
-               rgbaPoison = MM_COLOR(r, g, b);
-               rgbaPoisonFill = MM_COLOR((r + pr * 3) / 4, (g + pg * 3) / 4, (b + pb * 3) / 4);
+               if (g > mx) mx = g;
+               if (b > mx) mx = b;
+
+               if (fParchment)
+               {
+                  //
+                  // 浅色羊皮纸底：文字和边框用压暗后的原色，底色用较高比例的原色和纸底相混，
+                  // 让瘴毒这类偏亮的毒名颜色也能跟纸底明显区分开
+                  //
+                  int fr = r, fg = g, fb = b;
+
+                  if (mx > 96)
+                  {
+                     fr = r * 96 / mx;
+                     fg = g * 96 / mx;
+                     fb = b * 96 / mx;
+                  }
+                  else if (mx <= 0)
+                  {
+                     fr = 0x4A;
+                     fg = 0x44;
+                     fb = 0x3C;
+                  }
+                  rgbaPoison = MM_COLOR(fr, fg, fb);
+                  rgbaPoisonFill = MM_COLOR((pr * 45 + r * 55) / 100,
+                     (pg * 45 + g * 55) / 100,
+                     (pb * 45 + b * 55) / 100);
+               }
+               else
+               {
+                  rgbaPoison = MM_COLOR(r, g, b);
+                  rgbaPoisonFill = MM_COLOR((pr * 65 + r * 35) / 100,
+                     (pg * 65 + g * 35) / 100,
+                     (pb * 65 + b * 35) / 100);
+               }
             }
             else
             {
