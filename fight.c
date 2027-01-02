@@ -387,28 +387,7 @@ PAL_BattleEstimateMagicDamage(
    return iTotal;
 }
 
-//
-// Information of a single-target support magic (healing, revive, buff, cure),
-// extracted from its success script.
-//
-#define MAX_SUPPORT_CURE_KINDS 8
-
-typedef struct tagSUPPORT_MAGIC_INFO
-{
-   INT  iHealAmount;                     // positive HP restored per cast
-   BOOL fRevive;                         // revive a dead party member
-   BOOL fStatus;                         // set a status (buff/debuff) on the target
-   WORD wStatusID;
-   WORD wStatusRound;
-   BOOL fRemoveStatus;                   // remove a status from the target
-   WORD wRemoveStatusID;
-   BOOL fCurePoison;                     // cure poison
-   WORD wCurePoisonLevel;                // 0 = no level limit
-   WORD rgwCurePoisonKinds[MAX_SUPPORT_CURE_KINDS];
-   INT  nCurePoisonKinds;
-} SUPPORT_MAGIC_INFO;
-
-static VOID
+VOID
 PAL_GetSupportMagicInfo(
    WORD               wMagicObjectID,
    SUPPORT_MAGIC_INFO *pInfo
@@ -477,6 +456,10 @@ PAL_GetSupportMagicInfo(
          if (pScript->rgwOperand[0] == 0 && pScript->rgwOperand[1] > 0)
          {
             pInfo->fRevive = TRUE;
+            if (pInfo->wReviveStrength < pScript->rgwOperand[1])
+            {
+               pInfo->wReviveStrength = pScript->rgwOperand[1];
+            }
          }
          break;
 

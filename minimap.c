@@ -124,6 +124,19 @@ typedef struct
 
 static MM_BATTLE_BTN s_rgBattleBtn[MM_BATTLE_MAX_BTN];
 static int           s_nBattleBtn;
+
+#define MM_BATTLE_MAX_PAGE_BTN 8
+typedef struct
+{
+   int   x, y, w, h;      // 副屏位图坐标
+   int   iParty;          // 队伍里的第几个人
+   int   iDelta;          // 翻页方向：-1 上一页，+1 下一页
+} MM_BATTLE_PAGE_BTN;
+
+static MM_BATTLE_PAGE_BTN s_rgBattlePageBtn[MM_BATTLE_MAX_PAGE_BTN];
+static int                s_nBattlePageBtn;
+static int                s_rgiBattleSpellPage[MAX_PLAYERS_IN_PARTY];   // 每个角色当前显示的法术页
+
 static BOOL          s_fMagicReq;
 static int           s_iMagicReqParty;
 static WORD          s_wMagicReq;
@@ -2049,12 +2062,14 @@ MM_DrawTag(
    return w;
 }
 
-//
-// 在指定区域内按行流式画一个状态标签：放不下就换行，整块区域都放不下返回 FALSE。
-// 标签比区域还宽时自动缩小字号，避免压到旁边的法术按钮区域。
-//
+typedef struct tagMM_STATUS_TAG
+{
+   WCHAR   szText[48];
+   Uint32  rgbaFill, rgbaEdge, rgbaText;
+} MM_STATUS_TAG;
+
 static BOOL
-MM_FlowTag(
+MM_FlowTagEx(
    LPCWSTR        pszText,
    int           *piX,
    int           *piY,
@@ -2064,7 +2079,8 @@ MM_FlowTag(
    int            iScale,
    Uint32         rgbaFill,
    Uint32         rgbaEdge,
-   Uint32         rgbaText
+   Uint32         rgbaText,
+   BOOL           fDraw
 )
 {
    int iSc = iScale;
@@ -2088,10 +2104,53 @@ MM_FlowTag(
       return FALSE;
    }
 
-   MM_DrawTag(pszText, *piX, *piY, iSc, rgbaFill, rgbaEdge, rgbaText);
+   if (fDraw)
+   {
+      MM_DrawTag(pszText, *piX, *piY, iSc, rgbaFill, rgbaEdge, rgbaText);
+   }
    *piX += w + iScale * 2;
 
    return TRUE;
+}
+
+//
+// 在指定区域内按行流式画一个状态标签：放不下就换行，整块区域都放不下返回 FALSE。
+// 标签比区域还宽时自动缩小字号，避免压到旁边的法术按钮区域。
+//
+static BOOL
+MM_FlowTag(
+   LPCWSTR        pszText,
+   int           *piX,
+   int           *piY,
+   int            iX0,
+   int            iMaxX,
+   int            iMaxY,
+   int            iScale,
+   Uint32         rgbaFill,
+   Uint32         rgbaEdge,
+   Uint32         rgbaText
+)
+{
+   return MM_FlowTagEx(pszText, piX, piY, iX0, iMaxX, iMaxY, iScale,
+      rgbaFill, rgbaEdge, rgbaText, TRUE);
+}
+
+//
+// 只试排版不画：用来先挑一个能把当前所有状态标签都放下的最大字号。
+//
+static BOOL
+MM_FlowTagFits(
+   LPCWSTR        pszText,
+   int           *piX,
+   int           *piY,
+   int            iX0,
+   int            iMaxX,
+   int            iMaxY,
+   int            iScale
+)
+{
+   return MM_FlowTagEx(pszText, piX, piY, iX0, iMaxX, iMaxY, iScale,
+      0, 0, 0, FALSE);
 }
 
 //
@@ -2379,6 +2438,326 @@ MM_DrawOrderBar(
    return iItemH;
 }
 
+//
+// 副屏快捷法术条目：收集后按「当前用得上 / 常用」排序并分页；同功能的法术里
+// 较弱的版本在较强版本（真气够用）在场时隐藏，强版本真气不够时弱版本仍会显示。
+// iCat：0 复活、1 治疗、2 解除异常、3 攻击、4 增益、5 特殊
+//
+typedef struct
+{
+   WORD wMagic;
+   WORD wCost;
+   BOOL fOn;
+   BOOL fHidden;
+   int  iCat;
+   int  iNeed;
+   int  iPower;
+   int  iGroup;
+} MM_BATTLE_SPELL;
+
+static BOOL
+MM_BattleSpellNeeded(
+   const SUPPORT_MAGIC_INFO *pInfo
+)
+{
+   int i, j;
+
+   for (i = 0; i <= (int)gpGlobals->wMaxPartyMemberIndex; i++)
+   {
+      WORD wRole = gpGlobals->rgParty[i].wPlayerRole;
+      WORD wHP = gpGlobals->g.PlayerRoles.rgwHP[wRole];
+      WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wRole];
+
+      if (pInfo->fRevive)
+      {
+         if (wHP == 0)
+         {
+            return TRUE;
+         }
+      }
+      else if (pInfo->iHealAmount > 0)
+      {
+         if (wHP > 0 && wHP < wMaxHP)
+         {
+            return TRUE;
+         }
+      }
+      else if (pInfo->fStatus)
+      {
+         if (wHP > 0 && pInfo->wStatusID < kStatusAll &&
+            gpGlobals->rgPlayerStatus[wRole][pInfo->wStatusID] < pInfo->wStatusRound)
+         {
+            return TRUE;
+         }
+      }
+      else if (pInfo->fRemoveStatus)
+      {
+         if (wHP > 0 && pInfo->wRemoveStatusID < kStatusAll &&
+            gpGlobals->rgPlayerStatus[wRole][pInfo->wRemoveStatusID] > 0)
+         {
+            return TRUE;
+         }
+      }
+      else if (pInfo->fCurePoison)
+      {
+         for (j = 0; j < MAX_POISONS; j++)
+         {
+            WORD wPoison = gpGlobals->rgPoisonStatus[j][i].wPoisonID;
+
+            if (wPoison == 0 || wPoison >= MAX_OBJECTS)
+            {
+               continue;
+            }
+            if (pInfo->nCurePoisonKinds > 0)
+            {
+               int k;
+               for (k = 0; k < pInfo->nCurePoisonKinds; k++)
+               {
+                  if (pInfo->rgwCurePoisonKinds[k] == wPoison)
+                  {
+                     return TRUE;
+                  }
+               }
+            }
+            else if (pInfo->wCurePoisonLevel > 0)
+            {
+               if (gpGlobals->g.rgObject[wPoison].poison.wPoisonLevel <= pInfo->wCurePoisonLevel)
+               {
+                  return TRUE;
+               }
+            }
+            else
+            {
+               return TRUE;
+            }
+         }
+      }
+   }
+
+   return FALSE;
+}
+
+static VOID
+MM_BattleSpellInit(
+   WORD             wMagic,
+   WORD             wCost,
+   BOOL             fOn,
+   WORD             wRole,
+   MM_BATTLE_SPELL *p
+)
+{
+   SUPPORT_MAGIC_INFO Info;
+   LPMAGIC            pMagic;
+   WORD               wFlags;
+   SHORT              sBase;
+   BOOL               fAll;
+
+   memset(p, 0, sizeof(*p));
+   p->wMagic = wMagic;
+   p->wCost = wCost;
+   p->fOn = fOn;
+   p->iGroup = 3000 + (int)wMagic;      // 特殊法术各自独立，不互相压制
+
+   pMagic = &gpGlobals->g.lprgMagic[gpGlobals->g.rgObject[wMagic].magic.wMagicNumber];
+   wFlags = gpGlobals->g.rgObject[wMagic].magic.wFlags;
+   sBase = (SHORT)pMagic->wBaseDamage;
+   fAll = ((wFlags & kMagicFlagApplyToAll) != 0) ||
+      pMagic->wType == kMagicTypeApplyToParty ||
+      pMagic->wType == kMagicTypeAttackAll ||
+      pMagic->wType == kMagicTypeAttackWhole ||
+      pMagic->wType == kMagicTypeAttackField ||
+      pMagic->wType == kMagicTypeSummon;
+
+   PAL_GetSupportMagicInfo(wMagic, &Info);
+
+   if (Info.fRevive)
+   {
+      p->iCat = 0;
+      p->iPower = (int)Info.wReviveStrength;
+      p->iGroup = 1002;
+      p->iNeed = MM_BattleSpellNeeded(&Info);
+   }
+   else if (Info.iHealAmount > 0)
+   {
+      p->iCat = 1;
+      p->iPower = Info.iHealAmount;
+      p->iGroup = fAll ? 1001 : 1000;
+      p->iNeed = MM_BattleSpellNeeded(&Info);
+   }
+   else if (Info.fRemoveStatus || Info.fCurePoison)
+   {
+      p->iCat = 2;
+      if (Info.fCurePoison)
+      {
+         p->iGroup = (Info.nCurePoisonKinds > 0) ? 1003 : 1004;
+         p->iPower = (Info.nCurePoisonKinds > 0) ? Info.nCurePoisonKinds : (int)Info.wCurePoisonLevel;
+      }
+      else
+      {
+         p->iGroup = 1100 + (int)Info.wRemoveStatusID;
+         p->iPower = 1;
+      }
+      p->iNeed = MM_BattleSpellNeeded(&Info);
+   }
+   else if (Info.fStatus)
+   {
+      p->iCat = 4;
+      p->iPower = (int)Info.wStatusRound;
+      p->iGroup = 1200 + (int)Info.wStatusID;
+      p->iNeed = MM_BattleSpellNeeded(&Info);
+   }
+   else if (wFlags & kMagicFlagUsableToEnemy)
+   {
+      p->iCat = 3;
+      p->iNeed = TRUE;
+      if (sBase > 0)
+      {
+         // 同属性、同范围（单体 / 全体）的攻击法术归为一组，按当前对敌总伤害比强弱
+         p->iGroup = 2000 + (int)pMagic->wElemental * 2 + (fAll ? 1 : 0);
+         p->iPower = PAL_BattleEstimateMagicDamage(wRole, wMagic, NULL);
+         if (p->iPower <= 0)
+         {
+            p->iPower = (int)sBase;
+         }
+      }
+      else
+      {
+         // 乾坤一掷 / 回梦 / 飞龙探云手等特殊攻击：保留，不互相压制
+         p->iPower = 0;
+      }
+   }
+   else
+   {
+      p->iCat = 5;
+      p->iPower = 0;
+      p->iNeed = FALSE;
+   }
+}
+
+static BOOL
+MM_BattleSpellBefore(
+   const MM_BATTLE_SPELL *a,
+   const MM_BATTLE_SPELL *b
+)
+{
+   if (a->fOn != b->fOn)
+   {
+      return a->fOn;
+   }
+   if (a->iNeed != b->iNeed)
+   {
+      return a->iNeed != 0;
+   }
+   if (a->iCat != b->iCat)
+   {
+      return a->iCat < b->iCat;
+   }
+   if (a->iPower != b->iPower)
+   {
+      return a->iPower > b->iPower;
+   }
+   if (a->wCost != b->wCost)
+   {
+      return a->wCost < b->wCost;
+   }
+   return a->wMagic < b->wMagic;
+}
+
+static int
+MM_BattleSpellsSort(
+   MM_BATTLE_SPELL *rgSpell,
+   int              nSpell
+)
+{
+   int i, j;
+
+   //
+   // 同功能压制：同一个组里存在真气够用的更强版本时，弱版本隐藏；
+   // 威力相同则真气消耗更少的算强
+   //
+   for (i = 0; i < nSpell; i++)
+   {
+      for (j = 0; j < nSpell; j++)
+      {
+         if (i == j || !rgSpell[j].fOn || rgSpell[i].iGroup != rgSpell[j].iGroup)
+         {
+            continue;
+         }
+         if (rgSpell[j].iPower > rgSpell[i].iPower ||
+            (rgSpell[j].iPower == rgSpell[i].iPower &&
+               (rgSpell[j].wCost < rgSpell[i].wCost ||
+                  (rgSpell[j].wCost == rgSpell[i].wCost && rgSpell[j].wMagic < rgSpell[i].wMagic))))
+         {
+            rgSpell[i].fHidden = TRUE;
+            break;
+         }
+      }
+   }
+
+   // 插入排序：真气够用 > 当前需要 > 类别 > 威力 > 低耗
+   for (i = 1; i < nSpell; i++)
+   {
+      MM_BATTLE_SPELL Tmp = rgSpell[i];
+
+      for (j = i; j > 0 && MM_BattleSpellBefore(&Tmp, &rgSpell[j - 1]); j--)
+      {
+         rgSpell[j] = rgSpell[j - 1];
+      }
+      rgSpell[j] = Tmp;
+   }
+
+   // 去掉隐藏的
+   for (i = 0, j = 0; i < nSpell; i++)
+   {
+      if (!rgSpell[i].fHidden)
+      {
+         rgSpell[j++] = rgSpell[i];
+      }
+   }
+
+   return j;
+}
+
+//
+// 按当前按钮尺寸，从 iStart 开始往一行行流式排法术按钮，返回本页结束后
+// 下一个法术的下标（排到 iBtnBottom 放不下就停）。
+//
+static int
+MM_BattleSpellPageEnd(
+   const MM_BATTLE_SPELL *rgSpell,
+   int            nSpell,
+   int            iStart,
+   int            tx,
+   int            iMaxX,
+   int            iBtnY0,
+   int            iBtnBottom,
+   int            iScaleBtn,
+   int            iBtnH,
+   int            iBtnGapX,
+   int            iBtnGapY
+)
+{
+   int iBtnX = tx, iBtnY = iBtnY0, s;
+
+   for (s = iStart; s < nSpell; s++)
+   {
+      int iBtnW = MM_TextWidthW(PAL_GetWord(rgSpell[s].wMagic), iScaleBtn) + iScaleBtn * 2;
+
+      if (iBtnX + iBtnW > iMaxX && iBtnX > tx)
+      {
+         iBtnX = tx;
+         iBtnY += iBtnH + iBtnGapY;
+      }
+      if (iBtnY + iBtnH > iBtnBottom)
+      {
+         break;
+      }
+      iBtnX += iBtnW + iBtnGapX;
+   }
+
+   return s;
+}
+
 static VOID
 MM_RenderBattle(
    VOID
@@ -2402,6 +2781,7 @@ MM_RenderBattle(
    SDL_Color *pPal;
 
    s_nBattleBtn = 0;
+   s_nBattlePageBtn = 0;
 
    if (iMargin < 4)
    {
@@ -2545,14 +2925,17 @@ MM_RenderBattle(
       int  iMaxX = W - iMargin;
       int  iBtnBottom;
       int  iScaleBtn, iPad, iBtnH, iBtnGapX, iBtnGapY, iBtnX, iBtnY;
+      int  iSpellMaxX, iArrowSize, iArrowX, iArrowY0, iArrowGap, iScaleArrow;
+      int  nPages, iPage, iPageStart, iPageEnd;
+      int  rgPageStart[MAX_PLAYER_MAGICS + 1];
       int  iScaleSt, iStX0, iStMaxX, iStXCur, iStYCur, iStBottom;
+      BOOL fPager;
       BOOL fSilence = (gpGlobals->rgPlayerStatus[wRole][kStatusSilence] != 0);
       BOOL fMyTurn = (g_Battle.UI.state == kBattleUISelectMove &&
          g_Battle.UI.MenuState == kBattleMenuMain &&
          !gpGlobals->fAutoBattle &&
          (int)g_Battle.UI.wCurPlayerIndex == iParty);
-      WORD rgwSpell[MAX_PLAYER_MAGICS];
-      BOOL rgfSpellOn[MAX_PLAYER_MAGICS];
+      MM_BATTLE_SPELL rgSpell[MAX_PLAYER_MAGICS];
       int  nSpell = 0, s, j;
 
       //
@@ -2613,7 +2996,7 @@ MM_RenderBattle(
 
          for (j = 0; j < nSpell; j++)
          {
-            if (rgwSpell[j] == wMagic)
+            if (rgSpell[j].wMagic == wMagic)
             {
                break;
             }
@@ -2626,15 +3009,10 @@ MM_RenderBattle(
          wCost = gpGlobals->g.lprgMagic[gpGlobals->g.rgObject[wMagic].magic.wMagicNumber].wCostMP;
          fOn = !fDead && !fSilence && wCost <= gpGlobals->g.PlayerRoles.rgwMP[wRole];
 
-         for (j = nSpell; j > 0 && rgwSpell[j - 1] > wMagic; j--)
-         {
-            rgwSpell[j] = rgwSpell[j - 1];
-            rgfSpellOn[j] = rgfSpellOn[j - 1];
-         }
-         rgwSpell[j] = wMagic;
-         rgfSpellOn[j] = fOn;
-         nSpell++;
+         MM_BattleSpellInit(wMagic, wCost, fOn, wRole, &rgSpell[nSpell++]);
       }
+
+      nSpell = MM_BattleSpellsSort(rgSpell, nSpell);
 
       iScaleBtn = iScaleTag;
       if (iScaleBtn >= 3)
@@ -2654,21 +3032,99 @@ MM_RenderBattle(
       iBtnY = y;
       iBtnBottom = y + iCardH - iScaleTag * 2;
 
-      for (s = 0; s < nSpell; s++)
+      //
+      // 法术多到一张卡放不下时分页，保持按钮大小不变；
+      // 翻页按钮做成法术列表区域最右边、垂直排列的上下箭头，右侧给箭头留出宽度。
+      //
+      fPager = (nSpell > 0 &&
+         MM_BattleSpellPageEnd(rgSpell, nSpell, 0, tx, iMaxX, iBtnY, iBtnBottom,
+            iScaleBtn, iBtnH, iBtnGapX, iBtnGapY) < nSpell);
+
+      iSpellMaxX = iMaxX;
+      iArrowSize = 0;
+      iArrowX = iMaxX;
+      iArrowY0 = iBtnY;
+      iArrowGap = iBtnGapY;
+      iScaleArrow = 1;
+      if (fPager)
       {
-         LPCWSTR pszSpell = PAL_GetWord(rgwSpell[s]);
+         int iAvailH = iBtnBottom - iBtnY;
+
+         iArrowSize = iBtnH;
+         if (iArrowSize * 2 + iArrowGap > iAvailH)
+         {
+            iArrowSize = (iAvailH - iArrowGap) / 2;
+         }
+         if (iArrowSize < 18)
+         {
+            iArrowSize = 18;
+         }
+         iArrowX = iMaxX - iArrowSize;
+         iSpellMaxX = iArrowX - iBtnGapX;
+         if (iSpellMaxX < tx + iBtnH)
+         {
+            iSpellMaxX = tx + iBtnH;      // 至少能放下一个法术按钮
+         }
+         iArrowY0 = iBtnY + (iAvailH - (iArrowSize * 2 + iArrowGap)) / 2;
+         iScaleArrow = iArrowSize / 18;
+         if (iScaleArrow < 1)
+         {
+            iScaleArrow = 1;
+         }
+         if (iScaleArrow > 4)
+         {
+            iScaleArrow = 4;
+         }
+      }
+
+      nPages = 0;
+      for (s = 0; s < nSpell && nPages < MAX_PLAYER_MAGICS; )
+      {
+         int sNext;
+
+         rgPageStart[nPages++] = s;
+         sNext = MM_BattleSpellPageEnd(rgSpell, nSpell, s, tx, iSpellMaxX, iBtnY, iBtnBottom,
+            iScaleBtn, iBtnH, iBtnGapX, iBtnGapY);
+         if (sNext <= s)
+         {
+            sNext = s + 1;
+         }
+         s = sNext;
+      }
+      if (nPages == 0)
+      {
+         rgPageStart[0] = 0;
+         nPages = 1;
+      }
+
+      iPage = s_rgiBattleSpellPage[iParty];
+      if (iPage >= nPages)
+      {
+         iPage = nPages - 1;
+      }
+      if (iPage < 0)
+      {
+         iPage = 0;
+      }
+      s_rgiBattleSpellPage[iParty] = iPage;
+      iPageStart = rgPageStart[iPage];
+      iPageEnd = (iPage + 1 < nPages) ? rgPageStart[iPage + 1] : nSpell;
+
+      for (s = iPageStart; s < iPageEnd; s++)
+      {
+         LPCWSTR pszSpell = PAL_GetWord(rgSpell[s].wMagic);
          int     iBtnW = MM_TextWidthW(pszSpell, iScaleBtn) + iPad * 2;
-         BOOL    fOn = rgfSpellOn[s];
+         BOOL    fOn = rgSpell[s].fOn;
          Uint32  rgbaFill, rgbaEdge, rgbaTxt;
 
-         if (iBtnX + iBtnW > iMaxX && iBtnX > tx)
+         if (iBtnX + iBtnW > iSpellMaxX && iBtnX > tx)
          {
             iBtnX = tx;
             iBtnY += iBtnH + iBtnGapY;
          }
          if (iBtnY + iBtnH > iBtnBottom)
          {
-            break;      // 这张卡放不下了
+            break;
          }
 
          if (!fOn)
@@ -2703,10 +3159,59 @@ MM_RenderBattle(
             pBtn->w = iBtnW;
             pBtn->h = iBtnH;
             pBtn->iParty = iParty;
-            pBtn->wMagic = rgwSpell[s];
+            pBtn->wMagic = rgSpell[s].wMagic;
          }
 
          iBtnX += iBtnW + iBtnGapX;
+      }
+
+      if (fPager && iArrowSize > 0)
+      {
+         LPCWSTR pszArrow[2];
+         int     k, iGlyphH = 16 * iScaleArrow;
+         BOOL    fPrevOn = (iPage > 0);
+         BOOL    fNextOn = (iPage + 1 < nPages);
+         Uint32  rgbaFill, rgbaEdge, rgbaTxt;
+
+         pszArrow[0] = L"↑";      // 上一页
+         pszArrow[1] = L"↓";      // 下一页
+
+         for (k = 0; k < 2; k++)
+         {
+            BOOL fOn2 = (k == 0) ? fPrevOn : fNextOn;
+            int  iArrowY = iArrowY0 + k * (iArrowSize + iArrowGap);
+            int  iGlyphW = MM_TextWidthW(pszArrow[k], iScaleArrow);
+
+            if (fOn2)
+            {
+               rgbaFill = rgbaBtnFill;
+               rgbaEdge = rgbaBtnEdge;
+               rgbaTxt = rgbaBtnText;
+            }
+            else
+            {
+               rgbaFill = rgbaBtnOffFill;
+               rgbaEdge = rgbaBtnOffEdge;
+               rgbaTxt = rgbaBtnOffText;
+            }
+
+            MM_FillRect(iArrowX, iArrowY, iArrowSize, iArrowSize, rgbaFill);
+            MM_FrameRect(iArrowX, iArrowY, iArrowSize, iArrowSize, (iScaleBtn > 2) ? 2 : 1, rgbaEdge);
+            MM_DrawTextW(pszArrow[k], iArrowX + (iArrowSize - iGlyphW) / 2,
+               iArrowY + (iArrowSize - iGlyphH) / 2, iScaleArrow, rgbaTxt, 0);
+
+            if (fOn2 && s_nBattlePageBtn < MM_BATTLE_MAX_PAGE_BTN)
+            {
+               MM_BATTLE_PAGE_BTN *pBtn = &s_rgBattlePageBtn[s_nBattlePageBtn++];
+
+               pBtn->x = iArrowX;
+               pBtn->y = iArrowY;
+               pBtn->w = iArrowSize;
+               pBtn->h = iArrowSize;
+               pBtn->iParty = iParty;
+               pBtn->iDelta = (k == 0) ? -1 : 1;
+            }
+         }
       }
 
       //
@@ -2716,115 +3221,152 @@ MM_RenderBattle(
       iStX0 = iMargin;
       iStMaxX = tx - iScaleTag;
       iStBottom = y + iCardH - iScaleTag * 2;
-      iStXCur = iStX0;
       iStYCur = y + iFace + iScaleTag * 2;
 
-      iScaleSt = iScaleTag;
-      while (iScaleSt > 1 &&
-         MM_TextWidthW(L"勇猛999回合", iScaleSt) + iScaleSt * 6 > iStMaxX - iStX0)
       {
-         iScaleSt--;
-      }
+         MM_STATUS_TAG rgTag[32];
+         int           nTag = 0, k;
 
-      //
-      // 阵亡
-      //
-      if (fDead)
-      {
-         MM_FlowTag(L"阵亡", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
-            rgbaDeadFill, rgbaDeadEdge, rgbaDeadText);
-      }
-
-      //
-      // 状态（增益 / 减益）：带上剩余回合数；超过 999 的是永久状态，不带数字
-      //
-      for (i = 0; i < (int)(sizeof(s_rgStatusName) / sizeof(s_rgStatusName[0])); i++)
-      {
-         WORD  wLeft = gpGlobals->rgPlayerStatus[wRole][s_rgStatusName[i].iStatus];
-         WCHAR szTag[32];
-         Uint32 rgbaFill, rgbaEdge, rgbaText;
-
-         if (wLeft == 0)
+         //
+         // 阵亡
+         //
+         if (fDead && nTag < (int)(sizeof(rgTag) / sizeof(rgTag[0])))
          {
-            continue;
+            PAL_swprintf(rgTag[nTag].szText, sizeof(rgTag[nTag].szText) / sizeof(WCHAR), L"阵亡");
+            rgTag[nTag].rgbaFill = rgbaDeadFill;
+            rgTag[nTag].rgbaEdge = rgbaDeadEdge;
+            rgTag[nTag].rgbaText = rgbaDeadText;
+            nTag++;
          }
 
-         if (wLeft > 999)
+         //
+         // 状态（增益 / 减益）：带上剩余回合数；超过 999 的是永久状态，不带数字
+         //
+         for (i = 0; i < (int)(sizeof(s_rgStatusName) / sizeof(s_rgStatusName[0])) &&
+            nTag < (int)(sizeof(rgTag) / sizeof(rgTag[0])); i++)
          {
-            PAL_swprintf(szTag, sizeof(szTag) / sizeof(WCHAR), L"%ls", s_rgStatusName[i].pszName);
-         }
-         else
-         {
-            PAL_swprintf(szTag, sizeof(szTag) / sizeof(WCHAR), L"%ls%d回合", s_rgStatusName[i].pszName, wLeft);
-         }
+            WORD  wLeft = gpGlobals->rgPlayerStatus[wRole][s_rgStatusName[i].iStatus];
+            WCHAR *pszText = rgTag[nTag].szText;
 
-         if (s_rgStatusName[i].fBuff)
-         {
-            rgbaFill = rgbaBuffFill;
-            rgbaEdge = rgbaBuffEdge;
-            rgbaText = rgbaBuffText;
-         }
-         else
-         {
-            rgbaFill = rgbaDebuffFill;
-            rgbaEdge = rgbaDebuffEdge;
-            rgbaText = rgbaDebuffText;
-         }
+            if (wLeft == 0)
+            {
+               continue;
+            }
 
-         if (!MM_FlowTag(szTag, &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
-            rgbaFill, rgbaEdge, rgbaText))
-         {
-            break;      // 这张卡放不下了
-         }
-      }
+            if (wLeft > 999)
+            {
+               PAL_swprintf(pszText, sizeof(rgTag[nTag].szText) / sizeof(WCHAR),
+                  L"%ls", s_rgStatusName[i].pszName);
+            }
+            else
+            {
+               PAL_swprintf(pszText, sizeof(rgTag[nTag].szText) / sizeof(WCHAR),
+                  L"%ls%d回合", s_rgStatusName[i].pszName, wLeft);
+            }
 
-      //
-      // 毒：用原版的词条和它的颜色（调色板 wColor + 10 号色）
-      //
-      for (i = 0; i < MAX_POISONS; i++)
-      {
-         WORD  wPoison = gpGlobals->rgPoisonStatus[i][iParty].wPoisonID;
-         LPCWSTR pszName;
-         Uint32 rgbaPoison, rgbaPoisonFill;
-         int    idx;
-
-         if (wPoison == 0 || wPoison >= MAX_OBJECTS ||
-            gpGlobals->g.rgObject[wPoison].poison.wPoisonLevel > 3)
-         {
-            continue;
+            if (s_rgStatusName[i].fBuff)
+            {
+               rgTag[nTag].rgbaFill = rgbaBuffFill;
+               rgTag[nTag].rgbaEdge = rgbaBuffEdge;
+               rgTag[nTag].rgbaText = rgbaBuffText;
+            }
+            else
+            {
+               rgTag[nTag].rgbaFill = rgbaDebuffFill;
+               rgTag[nTag].rgbaEdge = rgbaDebuffEdge;
+               rgTag[nTag].rgbaText = rgbaDebuffText;
+            }
+            nTag++;
          }
 
-         pszName = PAL_GetWord(wPoison);
-         idx = gpGlobals->g.rgObject[wPoison].poison.wColor + 10;
-
-         if (pPal != NULL && idx >= 0 && idx < 256)
+         //
+         // 毒：用原版的词条和它的颜色（调色板 wColor + 10 号色）
+         //
+         for (i = 0; i < MAX_POISONS && nTag < (int)(sizeof(rgTag) / sizeof(rgTag[0])); i++)
          {
-            int r = pPal[idx].r, g = pPal[idx].g, b = pPal[idx].b;
-            int pr = (rgbaPaper >> 16) & 0xFF, pg = (rgbaPaper >> 8) & 0xFF, pb = rgbaPaper & 0xFF;
+            WORD    wPoison = gpGlobals->rgPoisonStatus[i][iParty].wPoisonID;
+            LPCWSTR pszName;
+            Uint32  rgbaPoison, rgbaPoisonFill;
+            int     idx;
 
-            rgbaPoison = MM_COLOR(r, g, b);
-            rgbaPoisonFill = MM_COLOR((r + pr * 3) / 4, (g + pg * 3) / 4, (b + pb * 3) / 4);
+            if (wPoison == 0 || wPoison >= MAX_OBJECTS ||
+               gpGlobals->g.rgObject[wPoison].poison.wPoisonLevel > 3)
+            {
+               continue;
+            }
+
+            pszName = PAL_GetWord(wPoison);
+            idx = gpGlobals->g.rgObject[wPoison].poison.wColor + 10;
+
+            if (pPal != NULL && idx >= 0 && idx < 256)
+            {
+               int r = pPal[idx].r, g = pPal[idx].g, b = pPal[idx].b;
+               int pr = (rgbaPaper >> 16) & 0xFF, pg = (rgbaPaper >> 8) & 0xFF, pb = rgbaPaper & 0xFF;
+
+               rgbaPoison = MM_COLOR(r, g, b);
+               rgbaPoisonFill = MM_COLOR((r + pr * 3) / 4, (g + pg * 3) / 4, (b + pb * 3) / 4);
+            }
+            else
+            {
+               rgbaPoison = rgbaDebuffText;
+               rgbaPoisonFill = rgbaDebuffFill;
+            }
+
+            PAL_swprintf(rgTag[nTag].szText, sizeof(rgTag[nTag].szText) / sizeof(WCHAR),
+               L"%ls", pszName);
+            rgTag[nTag].rgbaFill = rgbaPoisonFill;
+            rgTag[nTag].rgbaEdge = rgbaPoison;
+            rgTag[nTag].rgbaText = rgbaPoison;
+            nTag++;
          }
-         else
+
+         //
+         // 防御中（本回合选了防御）
+         //
+         if (iParty < MAX_PLAYERS_IN_PARTY && g_Battle.rgPlayer[iParty].fDefending &&
+            nTag < (int)(sizeof(rgTag) / sizeof(rgTag[0])))
          {
-            rgbaPoison = rgbaDebuffText;
-            rgbaPoisonFill = rgbaDebuffFill;
+            PAL_swprintf(rgTag[nTag].szText, sizeof(rgTag[nTag].szText) / sizeof(WCHAR), L"防御");
+            rgTag[nTag].rgbaFill = rgbaGuardFill;
+            rgTag[nTag].rgbaEdge = rgbaGuardEdge;
+            rgTag[nTag].rgbaText = rgbaGuardText;
+            nTag++;
          }
 
-         if (!MM_FlowTag(pszName, &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
-            rgbaPoisonFill, rgbaPoison, rgbaPoison))
+         //
+         // 按当前实际有的标签挑最大的能全部放下的字号（不再用最长模板一刀切压小）
+         //
+         iScaleSt = iScaleTag;
+         while (iScaleSt > 1)
          {
-            break;
-         }
-      }
+            int  iXTry = iStX0, iYTry = iStYCur;
+            BOOL fAllFit = TRUE;
 
-      //
-      // 防御中（本回合选了防御）
-      //
-      if (iParty < MAX_PLAYERS_IN_PARTY && g_Battle.rgPlayer[iParty].fDefending)
-      {
-         MM_FlowTag(L"防御", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
-            rgbaGuardFill, rgbaGuardEdge, rgbaGuardText);
+            for (k = 0; k < nTag; k++)
+            {
+               if (!MM_FlowTagFits(rgTag[k].szText, &iXTry, &iYTry, iStX0, iStMaxX, iStBottom, iScaleSt))
+               {
+                  fAllFit = FALSE;
+                  break;
+               }
+            }
+            if (fAllFit)
+            {
+               break;
+            }
+            iScaleSt--;
+         }
+
+         iStXCur = iStX0;
+         iStYCur = y + iFace + iScaleTag * 2;
+         for (k = 0; k < nTag; k++)
+         {
+            if (!MM_FlowTag(rgTag[k].szText, &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+               rgTag[k].rgbaFill, rgTag[k].rgbaEdge, rgTag[k].rgbaText))
+            {
+               break;
+            }
+         }
       }
    }
 }
@@ -3342,6 +3884,19 @@ MM_BattleTap(
       return;
    }
 
+   for (i = 0; i < s_nBattlePageBtn; i++)
+   {
+      const MM_BATTLE_PAGE_BTN *pBtn = &s_rgBattlePageBtn[i];
+
+      if (x >= pBtn->x && x < pBtn->x + pBtn->w &&
+         y >= pBtn->y && y < pBtn->y + pBtn->h)
+      {
+         s_rgiBattleSpellPage[pBtn->iParty] += pBtn->iDelta;
+         s_qwBattleNext = 0;
+         return;
+      }
+   }
+
    for (i = 0; i < s_nBattleBtn; i++)
    {
       const MM_BATTLE_BTN *pBtn = &s_rgBattleBtn[i];
@@ -3472,6 +4027,8 @@ MINIMAP_Tick(
    s_fBattleDrawn = FALSE;
    s_fMagicReq = FALSE;
    s_nBattleBtn = 0;
+   s_nBattlePageBtn = 0;
+   memset(s_rgiBattleSpellPage, 0, sizeof(s_rgiBattleSpellPage));
 
    if (s_fShown && SDL_GetTicks() - s_qwLastWalk <= MM_WALK_TIMEOUT_MS)
    {
