@@ -49,6 +49,8 @@ typedef enum tagPALCFG_ITEM
     PALCFG_ENABLEGLSL,
     PALCFG_ENABLEHDR,
     PALCFG_ENABLEGPU,
+    PALCFG_MINIMAPSHOWNPC,
+    PALCFG_MINIMAPSHOWITEMS,
 	/* Booleans */
 	PALCFG_BOOLEAN_MAX,
 
@@ -57,6 +59,7 @@ typedef enum tagPALCFG_ITEM
 	PALCFG_SURROUNDOPLOFFSET = PALCFG_INTEGER_MIN,
 	PALCFG_LOGLEVEL,
 	PALCFG_AUDIODEVICE,
+	PALCFG_MINIMAPZOOM,
 	/* Integers */
 	PALCFG_INTEGER_MAX,
 
@@ -227,6 +230,9 @@ typedef struct tagCONFIGURATION
 	BOOL             fEnableGLSL;
     BOOL             fEnableHDR;
     BOOL             fEnableGPU;
+	BOOL             fMinimapShowNpc;
+	BOOL             fMinimapShowItems;
+	INT              iMinimapZoom;
 #if USE_RIX_EXTRA_INIT
 	uint32_t        *pExtraFMRegs;
 	uint8_t         *pExtraFMVals;

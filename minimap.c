@@ -292,9 +292,35 @@ MM_EnsureInit(
    memset(&g_mm, 0, sizeof(g_mm));
    g_mm.fInit = TRUE;
    g_mm.iIdxMap = -1;
-   g_mm.iZoom = MM_ZOOM_DEFAULT;
-   g_mm.fShowNpc = TRUE;
-   g_mm.fShowItems = FALSE;      // 宝物点默认不显示，按按钮或 I 键再开
+
+   //
+   // 缩放档位、蓝点 / 黄点开关沿用上次设置（存在配置文件里，不进存档）
+   //
+   g_mm.iZoom = gConfig.iMinimapZoom;
+   if (g_mm.iZoom < 0)
+   {
+      g_mm.iZoom = 0;
+   }
+   if (g_mm.iZoom >= MM_ZOOM_COUNT)
+   {
+      g_mm.iZoom = MM_ZOOM_COUNT - 1;
+   }
+   g_mm.fShowNpc = gConfig.fMinimapShowNpc;
+   g_mm.fShowItems = gConfig.fMinimapShowItems;      // 默认不显示，按按钮或 I 键再开
+}
+
+//
+// 更改缩放 / 点开关后写回配置文件（sdlpal.cfg），下次启动生效
+//
+static VOID
+MM_SaveSettings(
+   VOID
+)
+{
+   PAL_SetConfigBoolean(PALCFG_MINIMAPSHOWNPC, g_mm.fShowNpc);
+   PAL_SetConfigBoolean(PALCFG_MINIMAPSHOWITEMS, g_mm.fShowItems);
+   PAL_SetConfigInteger(PALCFG_MINIMAPZOOM, g_mm.iZoom);
+   PAL_SaveConfig();
 }
 
 //
@@ -3175,6 +3201,7 @@ MM_Tap(
          break;
       }
 
+      MM_SaveSettings();
       g_mm.qwNextRender = 0;
       return;
    }
@@ -3637,6 +3664,7 @@ MINIMAP_Key(
       return FALSE;
    }
 
+   MM_SaveSettings();
    g_mm.qwNextRender = 0;
    return TRUE;
 }

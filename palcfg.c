@@ -55,10 +55,13 @@ static const ConfigItem gConfigItems[PALCFG_ALL_MAX] = {
 	{ PALCFG_ENABLEGLSL,        PALCFG_BOOLEAN,  "EnableGLSL",        10, MAKE_BOOLEAN(FALSE,                         FALSE,                 TRUE) },
     { PALCFG_ENABLEHDR,         PALCFG_BOOLEAN,  "EnableHDR",          9, MAKE_BOOLEAN(FALSE,                         FALSE,                 TRUE) },
     { PALCFG_ENABLEGPU,         PALCFG_BOOLEAN,  "EnableGPU",          9, MAKE_BOOLEAN(FALSE,                         FALSE,                 TRUE) },
+    { PALCFG_MINIMAPSHOWNPC,    PALCFG_BOOLEAN,  "MinimapShowNpc",    14, MAKE_BOOLEAN(TRUE,                          FALSE,                 TRUE) },
+    { PALCFG_MINIMAPSHOWITEMS,  PALCFG_BOOLEAN,  "MinimapShowItems",  16, MAKE_BOOLEAN(FALSE,                         FALSE,                 TRUE) },
 
 	{ PALCFG_SURROUNDOPLOFFSET, PALCFG_INTEGER,  "SurroundOPLOffset", 17, MAKE_INTEGER(384,                           INT32_MIN,             INT32_MAX) },
 	{ PALCFG_LOGLEVEL,          PALCFG_INTEGER,  "LogLevel",           8, MAKE_INTEGER(PAL_DEFAULT_LOGLEVEL,          LOGLEVEL_MIN,          LOGLEVEL_MAX) },
 	{ PALCFG_AUDIODEVICE,       PALCFG_INTEGER,  "AudioDevice",       11, MAKE_INTEGER(-1,                            INT32_MIN,             INT32_MAX) },
+	{ PALCFG_MINIMAPZOOM,       PALCFG_INTEGER,  "MinimapZoom",       11, MAKE_INTEGER(3,                             0,                     15) },
 
 	{ PALCFG_AUDIOBUFFERSIZE,   PALCFG_UNSIGNED, "AudioBufferSize",   15, MAKE_UNSIGNED(PAL_AUDIO_DEFAULT_BUFFER_SIZE, 2,                     32768) },
 	{ PALCFG_OPLSAMPLERATE,     PALCFG_UNSIGNED, "OPLSampleRate",     13, MAKE_UNSIGNED(49716,                         PAL_MIN_SAMPLERATE,    PAL_MAX_SAMPLERATE) },
@@ -587,11 +590,14 @@ PAL_LoadConfig(
 	gConfig.fEnableGLSL = values[PALCFG_ENABLEGLSL].bValue;
     gConfig.fEnableHDR = values[PALCFG_ENABLEHDR].bValue;
     gConfig.fEnableGPU = values[PALCFG_ENABLEGPU].bValue;
+	gConfig.fMinimapShowNpc = values[PALCFG_MINIMAPSHOWNPC].bValue;
+	gConfig.fMinimapShowItems = values[PALCFG_MINIMAPSHOWITEMS].bValue;
 	gConfig.iAudioChannels = values[PALCFG_STEREO].bValue ? 2 : 1;
 
 	gConfig.iSurroundOPLOffset = values[PALCFG_SURROUNDOPLOFFSET].iValue;
 	gConfig.iLogLevel = values[PALCFG_LOGLEVEL].iValue;
 	gConfig.iAudioDevice = values[PALCFG_AUDIODEVICE].iValue;
+	gConfig.iMinimapZoom = values[PALCFG_MINIMAPZOOM].iValue;
 
 	gConfig.iSampleRate = values[PALCFG_SAMPLERATE].uValue;
 	gConfig.iOPLSampleRate = values[PALCFG_OPLSAMPLERATE].uValue;
@@ -652,10 +658,13 @@ PAL_SaveConfig(
 		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_ENABLEGLSL), gConfig.fEnableGLSL); fputs(buf, fp);
         sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_ENABLEHDR), gConfig.fEnableHDR); fputs(buf, fp);
         sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_ENABLEGPU), gConfig.fEnableGPU); fputs(buf, fp);
+		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_MINIMAPSHOWNPC), gConfig.fMinimapShowNpc); fputs(buf, fp);
+		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_MINIMAPSHOWITEMS), gConfig.fMinimapShowItems); fputs(buf, fp);
 
 		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_SURROUNDOPLOFFSET), gConfig.iSurroundOPLOffset); fputs(buf, fp);
 		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_LOGLEVEL), gConfig.iLogLevel); fputs(buf, fp);
 		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_AUDIODEVICE), gConfig.iAudioDevice); fputs(buf, fp);
+		sprintf(buf, "%s=%d\n", PAL_ConfigName(PALCFG_MINIMAPZOOM), gConfig.iMinimapZoom); fputs(buf, fp);
 
 		sprintf(buf, "%s=%u\n", PAL_ConfigName(PALCFG_AUDIOBUFFERSIZE), gConfig.dwAudioBufferSize); fputs(buf, fp);
 		sprintf(buf, "%s=%u\n", PAL_ConfigName(PALCFG_OPLSAMPLERATE), gConfig.iOPLSampleRate); fputs(buf, fp);
@@ -717,9 +726,12 @@ PAL_GetConfigItem(
 		case PALCFG_ENABLEGLSL:        value.bValue = gConfig.fEnableGLSL; break;
 		case PALCFG_ENABLEHDR:        value.bValue = gConfig.fEnableHDR; break;
 		case PALCFG_ENABLEGPU:        value.bValue = gConfig.fEnableGPU; break;
+		case PALCFG_MINIMAPSHOWNPC:   value.bValue = gConfig.fMinimapShowNpc; break;
+		case PALCFG_MINIMAPSHOWITEMS: value.bValue = gConfig.fMinimapShowItems; break;
 		case PALCFG_SURROUNDOPLOFFSET: value.iValue = gConfig.iSurroundOPLOffset; break;
 		case PALCFG_LOGLEVEL:          value.iValue = gConfig.iLogLevel; break;
 		case PALCFG_AUDIODEVICE:       value.iValue = gConfig.iAudioDevice; break;
+		case PALCFG_MINIMAPZOOM:       value.iValue = gConfig.iMinimapZoom; break;
 
 		case PALCFG_AUDIOBUFFERSIZE:   value.uValue = gConfig.dwAudioBufferSize; break;
 		case PALCFG_OPLSAMPLERATE:     value.uValue = gConfig.iOPLSampleRate; break;
@@ -773,9 +785,12 @@ PAL_SetConfigItem(
 	case PALCFG_ENABLEGLSL:        gConfig.fEnableGLSL = value.bValue; break;
 	case PALCFG_ENABLEHDR:         gConfig.fEnableHDR = value.bValue; break;
 	case PALCFG_ENABLEGPU:         gConfig.fEnableGPU = value.bValue; break;
+	case PALCFG_MINIMAPSHOWNPC:    gConfig.fMinimapShowNpc = value.bValue; break;
+	case PALCFG_MINIMAPSHOWITEMS:  gConfig.fMinimapShowItems = value.bValue; break;
 	case PALCFG_SURROUNDOPLOFFSET: gConfig.iSurroundOPLOffset = value.iValue; break;
 	case PALCFG_LOGLEVEL:          gConfig.iLogLevel = value.iValue; break;
 	case PALCFG_AUDIODEVICE:       gConfig.iAudioDevice = value.iValue; break;
+	case PALCFG_MINIMAPZOOM:       gConfig.iMinimapZoom = value.iValue; break;
 
 	case PALCFG_AUDIOBUFFERSIZE:   gConfig.dwAudioBufferSize = value.uValue; break;
 	case PALCFG_OPLSAMPLERATE:     gConfig.iOPLSampleRate = value.uValue; break;
