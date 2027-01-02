@@ -443,7 +443,8 @@ PAL_GetSupportMagicInfo(
       {
       case 0x001B:   // increase/decrease HP
       case 0x001D:   // increase/decrease HP and MP
-         if (pScript->rgwOperand[0] == 0 && (SHORT)(pScript->rgwOperand[1]) > 0)
+         // operand[0] == 0 heals one target, != 0 heals the whole party
+         if ((SHORT)(pScript->rgwOperand[1]) > 0)
          {
             if (pInfo->iHealAmount < (SHORT)(pScript->rgwOperand[1]))
             {
@@ -453,7 +454,8 @@ PAL_GetSupportMagicInfo(
          break;
 
       case 0x0022:   // revive player
-         if (pScript->rgwOperand[0] == 0 && pScript->rgwOperand[1] > 0)
+         // operand[0] == 0 revives one target, != 0 revives the whole party
+         if (pScript->rgwOperand[1] > 0)
          {
             pInfo->fRevive = TRUE;
             if (pInfo->wReviveStrength < pScript->rgwOperand[1])
