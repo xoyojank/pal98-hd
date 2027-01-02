@@ -2390,7 +2390,7 @@ MM_RenderBattle(
    int       iScaleTag, iScaleOrder, iFace, iCardH, iParty, nPlayers, i;
    int       iOrderH, iTop;
    BOOL      fParchment = FALSE;
-   Uint32    rgbaTextShadow, rgbaHead, rgbaDim;
+   Uint32    rgbaHead;
    Uint32    rgbaBuffFill, rgbaBuffEdge, rgbaBuffText;
    Uint32    rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText;
    Uint32    rgbaGuardFill, rgbaGuardEdge, rgbaGuardText;
@@ -2456,9 +2456,7 @@ MM_RenderBattle(
    if (fParchment)
    {
       rgbaPaper = MM_COLOR(0xF6, 0xCE, 0x91);
-      rgbaTextShadow = 0;
       rgbaHead = MM_COLOR(0x78, 0x50, 0x28);
-      rgbaDim = MM_COLOR(0x82, 0x78, 0x69);
       rgbaBuffFill = MM_COLOR(0xD8, 0xE6, 0xBE);
       rgbaBuffEdge = MM_COLOR(0x4E, 0x8A, 0x3A);
       rgbaBuffText = MM_COLOR(0x1E, 0x5A, 0x1E);
@@ -2484,9 +2482,7 @@ MM_RenderBattle(
    else
    {
       rgbaPaper = MM_COLOR(0x18, 0x14, 0x10);
-      rgbaTextShadow = MM_COLOR(0x20, 0x18, 0x0C);
       rgbaHead = MM_COLOR(0xC8, 0xA8, 0x6A);
-      rgbaDim = MM_COLOR(0x8A, 0x80, 0x6C);
       rgbaBuffFill = MM_COLOR(0x18, 0x30, 0x18);
       rgbaBuffEdge = MM_COLOR(0x4E, 0x8A, 0x3A);
       rgbaBuffText = MM_COLOR(0x8F, 0xE0, 0x8F);
@@ -2548,7 +2544,6 @@ MM_RenderBattle(
       int  tx = iMargin + iFace + iRef / 40;
       int  iMaxX = W - iMargin;
       int  iBtnBottom;
-      int  nTags = 0;
       int  iScaleBtn, iPad, iBtnH, iBtnGapX, iBtnGapY, iBtnX, iBtnY;
       int  iScaleSt, iStX0, iStMaxX, iStXCur, iStYCur, iStBottom;
       BOOL fSilence = (gpGlobals->rgPlayerStatus[wRole][kStatusSilence] != 0);
@@ -2736,11 +2731,8 @@ MM_RenderBattle(
       //
       if (fDead)
       {
-         if (MM_FlowTag(L"阵亡", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
-            rgbaDeadFill, rgbaDeadEdge, rgbaDeadText))
-         {
-            nTags++;
-         }
+         MM_FlowTag(L"阵亡", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+            rgbaDeadFill, rgbaDeadEdge, rgbaDeadText);
       }
 
       //
@@ -2784,8 +2776,6 @@ MM_RenderBattle(
          {
             break;      // 这张卡放不下了
          }
-
-         nTags++;
       }
 
       //
@@ -2826,8 +2816,6 @@ MM_RenderBattle(
          {
             break;
          }
-
-         nTags++;
       }
 
       //
@@ -2835,26 +2823,8 @@ MM_RenderBattle(
       //
       if (iParty < MAX_PLAYERS_IN_PARTY && g_Battle.rgPlayer[iParty].fDefending)
       {
-         if (MM_FlowTag(L"防御", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
-            rgbaGuardFill, rgbaGuardEdge, rgbaGuardText))
-         {
-            nTags++;
-         }
-      }
-
-      if (nTags == 0)
-      {
-         int iSc = iScaleSt;
-
-         while (iSc > 1 && MM_TextWidthW(L"状态正常", iSc) > iStMaxX - iStX0)
-         {
-            iSc--;
-         }
-
-         if (iStYCur + 16 * iSc <= iStBottom)
-         {
-            MM_DrawTextW(L"状态正常", iStX0, iStYCur + iSc * 3, iSc, rgbaDim, rgbaTextShadow);
-         }
+         MM_FlowTag(L"防御", &iStXCur, &iStYCur, iStX0, iStMaxX, iStBottom, iScaleSt,
+            rgbaGuardFill, rgbaGuardEdge, rgbaGuardText);
       }
    }
 }

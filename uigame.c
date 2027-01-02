@@ -1680,12 +1680,15 @@ PAL_PlayerStatus(
          }
          else if (g_InputState.dwKeyPress & (kKeyLeft | kKeyUp))
          {
-            iCurrent--;
+            //
+            // 到头尾时绕回，不要因为多按一下就越界把整个状态界面关掉
+            //
+            iCurrent = (iCurrent > 0) ? (iCurrent - 1) : gpGlobals->wMaxPartyMemberIndex;
             break;
          }
          else if (g_InputState.dwKeyPress & (kKeyRight | kKeyDown | kKeySearch))
          {
-            iCurrent++;
+            iCurrent = (iCurrent < gpGlobals->wMaxPartyMemberIndex) ? (iCurrent + 1) : 0;
             break;
          }
       }
