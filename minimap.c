@@ -575,9 +575,12 @@ MM_CollectPoints(
       int           iKind;
 
       //
-      // 和场景绘制同一套可见性：隐藏、负状态、消失计时中都不画
+      // 和场景绘制同一套可见性：隐藏、负状态、消失计时中都不画；
+      // 没有触发脚本或触发方式为「无」的是纯装饰 / 自动动画对象（如滴水），
+      // 玩家点不了也用不了，不算 NPC 蓝点（跟 PAL_ClickMoveCanTouch / 点选判定一致）
       //
-      if (p->sState == kObjStateHidden || p->sState < 0 || p->sVanishTime > 0)
+      if (p->sState == kObjStateHidden || p->sState < 0 || p->sVanishTime > 0 ||
+         p->wTriggerScript == 0 || p->wTriggerMode == kTriggerNone)
       {
          continue;
       }
@@ -2525,7 +2528,7 @@ MM_RenderBattle(
       int  iTagX = tx, iTagY, iTagBottom;
       int  nTags = 0;
       int  iScaleBar = iScaleTag;
-      int  iBarRowH, iBarH, iNameW, iBarStart, iLabelW, iGap, iValW, iBarW, iBarX, k;
+      int  iBarRowH, iBarH, iNameW, iBarStart, iGap, iValW, iBarW, iBarX, k;
       WORD wHP = gpGlobals->g.PlayerRoles.rgwHP[wRole];
       WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wRole];
       WORD wMP = gpGlobals->g.PlayerRoles.rgwMP[wRole];
@@ -2547,20 +2550,13 @@ MM_RenderBattle(
       iBarStart = tx + iNameW + iRef / 50;
       iGap = iScaleBar * 2;
       iValW = MM_TextWidth("8888/8888", iScaleBar);
-      iLabelW = MM_TextWidthW(L"体力", iScaleBar);
-
-      if (iBarStart + iLabelW + iGap * 2 + iValW + iScaleBar * 8 > iMaxX)
-      {
-         iLabelW = 0;      // 名字较长 / 屏幕较窄时省掉「体力 / 真气」字样，只留条和数值
-      }
-
-      iBarX = iBarStart + ((iLabelW > 0) ? (iLabelW + iGap) : 0);
+      iBarX = iBarStart;
       iBarW = iMaxX - iValW - iGap - iBarX;
 
       //
       // 头像：跟主屏状态卡同一张（界面精灵里的头像帧），美术包里有高清图就用高清图
+      // 不铺黑底：透明像素直接露出羊皮纸底，按 alpha 与底图混合
       //
-      MM_FillRect(iMargin, y, iFace, iFace, MM_COLOR(0x1A, 0x14, 0x0E));
 
       {
          LPCBITMAPRLE pFace = PAL_SpriteGetFrame(gpSpriteUI, SPRITENUM_PLAYERFACE_FIRST + wRole);
@@ -2593,8 +2589,6 @@ MM_RenderBattle(
          }
       }
 
-      MM_FrameRect(iMargin, y, iFace, iFace, (iScaleTag > 2) ? 2 : 1, rgbaHead);
-
       //
       // 名字
       //
@@ -2602,7 +2596,7 @@ MM_RenderBattle(
          fDead ? rgbaDim : rgbaText, rgbaTextShadow);
 
       //
-      // 体力 / 真气条：名字右侧，带当前 / 最大数值
+      // 体力 / 真气条：名字右侧（不写字样，红 / 青颜色区分），带当前 / 最大数值
       //
       for (k = 0; k < 2; k++)
       {
@@ -2613,12 +2607,6 @@ MM_RenderBattle(
          int   iThick = (iScaleBar > 2) ? 2 : 1;
          char  szVal[24];
          Uint32 rgbaVal = fDead ? rgbaDim : ((k == 0 && fLow) ? rgbaHpLow : rgbaText);
-
-         if (iLabelW > 0)
-         {
-            MM_DrawTextW((k == 0) ? L"体力" : L"真气", iBarStart, iRowY, iScaleBar,
-               fDead ? rgbaDim : rgbaHead, rgbaTextShadow);
-         }
 
          if (iBarW > 0)
          {
