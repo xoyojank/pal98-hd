@@ -3640,6 +3640,27 @@ MM_Render(
             MM_COLOR(0xF0, 0xC0, 0x40), MM_COLOR(0x40, 0x2C, 0x08));
       }
    }
+
+   //
+   // 左下角：主角世界坐标（整张地图 2080x2080 像素坐标）
+   //
+   {
+      char szCoord[32];
+      int  iGlyphH = 0, iScale;
+
+      if (PAL_GetGlyphMask((uint16_t)'0', NULL, NULL, &iGlyphH, NULL, NULL) && iGlyphH > 0 &&
+         iPlayerX >= 0 && iPlayerY >= 0)
+      {
+         snprintf(szCoord, sizeof(szCoord), "(%d,%d)", iPlayerX, iPlayerY);
+
+         iScale = (iRef / 24 + iGlyphH / 2) / iGlyphH;
+         if (iScale < 1) iScale = 1;
+         if (iScale > 6) iScale = 6;
+
+         MM_DrawText(ox + iBtnGap, oy + iOutH - iBtnGap - iGlyphH * iScale, iScale, szCoord,
+            MM_COLOR(0xE8, 0xE0, 0xD0), MM_COLOR(0x10, 0x0C, 0x08));
+      }
+   }
 }
 
 //
