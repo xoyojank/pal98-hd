@@ -2440,7 +2440,7 @@ MM_DrawOrderBar(
 
 //
 // 副屏快捷法术条目：收集后按「当前用得上 / 常用」排序并分页；同功能的法术里
-// 较弱的版本在较强版本（真气够用）在场时隐藏，强版本真气不够时弱版本仍会显示。
+// 弱版本排到同组强版本后面（第一页放不下就翻页），不再直接隐藏。
 // iCat：0 复活、1 治疗、2 解除异常、3 攻击、4 增益、5 特殊
 //
 typedef struct
@@ -2448,11 +2448,9 @@ typedef struct
    WORD wMagic;
    WORD wCost;
    BOOL fOn;
-   BOOL fHidden;
    int  iCat;
    int  iNeed;
    int  iPower;
-   int  iGroup;
 } MM_BATTLE_SPELL;
 
 static BOOL
@@ -2550,23 +2548,15 @@ MM_BattleSpellInit(
    LPMAGIC            pMagic;
    WORD               wFlags;
    SHORT              sBase;
-   BOOL               fAll;
 
    memset(p, 0, sizeof(*p));
    p->wMagic = wMagic;
    p->wCost = wCost;
    p->fOn = fOn;
-   p->iGroup = 3000 + (int)wMagic;      // 特殊法术各自独立，不互相压制
 
    pMagic = &gpGlobals->g.lprgMagic[gpGlobals->g.rgObject[wMagic].magic.wMagicNumber];
    wFlags = gpGlobals->g.rgObject[wMagic].magic.wFlags;
    sBase = (SHORT)pMagic->wBaseDamage;
-   fAll = ((wFlags & kMagicFlagApplyToAll) != 0) ||
-      pMagic->wType == kMagicTypeApplyToParty ||
-      pMagic->wType == kMagicTypeAttackAll ||
-      pMagic->wType == kMagicTypeAttackWhole ||
-      pMagic->wType == kMagicTypeAttackField ||
-      pMagic->wType == kMagicTypeSummon;
 
    PAL_GetSupportMagicInfo(wMagic, &Info);
 
@@ -2574,14 +2564,12 @@ MM_BattleSpellInit(
    {
       p->iCat = 0;
       p->iPower = (int)Info.wReviveStrength;
-      p->iGroup = 1002;
       p->iNeed = MM_BattleSpellNeeded(&Info);
    }
    else if (Info.iHealAmount > 0)
    {
       p->iCat = 1;
       p->iPower = Info.iHealAmount;
-      p->iGroup = fAll ? 1001 : 1000;
       p->iNeed = MM_BattleSpellNeeded(&Info);
    }
    else if (Info.fRemoveStatus || Info.fCurePoison)
@@ -2589,12 +2577,10 @@ MM_BattleSpellInit(
       p->iCat = 2;
       if (Info.fCurePoison)
       {
-         p->iGroup = (Info.nCurePoisonKinds > 0) ? 1003 : 1004;
          p->iPower = (Info.nCurePoisonKinds > 0) ? Info.nCurePoisonKinds : (int)Info.wCurePoisonLevel;
       }
       else
       {
-         p->iGroup = 1100 + (int)Info.wRemoveStatusID;
          p->iPower = 1;
       }
       p->iNeed = MM_BattleSpellNeeded(&Info);
@@ -2603,7 +2589,6 @@ MM_BattleSpellInit(
    {
       p->iCat = 4;
       p->iPower = (int)Info.wStatusRound;
-      p->iGroup = 1200 + (int)Info.wStatusID;
       p->iNeed = MM_BattleSpellNeeded(&Info);
    }
    else if (wFlags & kMagicFlagUsableToEnemy)
@@ -2612,8 +2597,6 @@ MM_BattleSpellInit(
       p->iNeed = TRUE;
       if (sBase > 0)
       {
-         // 同属性、同范围（单体 / 全体）的攻击法术归为一组，按当前对敌总伤害比强弱
-         p->iGroup = 2000 + (int)pMagic->wElemental * 2 + (fAll ? 1 : 0);
          p->iPower = PAL_BattleEstimateMagicDamage(wRole, wMagic, NULL);
          if (p->iPower <= 0)
          {
@@ -2622,7 +2605,7 @@ MM_BattleSpellInit(
       }
       else
       {
-         // 乾坤一掷 / 回梦 / 飞龙探云手等特殊攻击：保留，不互相压制
+         // 乾坤一掷 / 回梦 / 飞龙探云手等特殊攻击：保留，排在普通攻击之后
          p->iPower = 0;
       }
    }
@@ -2672,29 +2655,9 @@ MM_BattleSpellsSort(
    int i, j;
 
    //
-   // 同功能压制：同一个组里存在真气够用的更强版本时，弱版本隐藏；
-   // 威力相同则真气消耗更少的算强
-   //
-   for (i = 0; i < nSpell; i++)
-   {
-      for (j = 0; j < nSpell; j++)
-      {
-         if (i == j || !rgSpell[j].fOn || rgSpell[i].iGroup != rgSpell[j].iGroup)
-         {
-            continue;
-         }
-         if (rgSpell[j].iPower > rgSpell[i].iPower ||
-            (rgSpell[j].iPower == rgSpell[i].iPower &&
-               (rgSpell[j].wCost < rgSpell[i].wCost ||
-                  (rgSpell[j].wCost == rgSpell[i].wCost && rgSpell[j].wMagic < rgSpell[i].wMagic))))
-         {
-            rgSpell[i].fHidden = TRUE;
-            break;
-         }
-      }
-   }
-
    // 插入排序：真气够用 > 当前需要 > 类别 > 威力 > 低耗
+   // 同功能组内威力高的自然排在前面，威力弱的往后排，超出第一页就交给分页
+   //
    for (i = 1; i < nSpell; i++)
    {
       MM_BATTLE_SPELL Tmp = rgSpell[i];
@@ -2706,16 +2669,7 @@ MM_BattleSpellsSort(
       rgSpell[j] = Tmp;
    }
 
-   // 去掉隐藏的
-   for (i = 0, j = 0; i < nSpell; i++)
-   {
-      if (!rgSpell[i].fHidden)
-      {
-         rgSpell[j++] = rgSpell[i];
-      }
-   }
-
-   return j;
+   return nSpell;
 }
 
 //
@@ -2765,8 +2719,8 @@ MM_RenderBattle(
 {
    const int W = g_mm.iOutW, H = g_mm.iOutH;
    int       iRef = (W < H) ? W : H;
-   int       iMargin = iRef / 20, iBorder = 0;
-   int       iScaleTag, iScaleOrder, iFace, iCardH, iParty, nPlayers, i;
+   int       iMargin = iRef / 20, iBorder = 0, iMarginX;
+   int       iScaleTag, iScaleOrder, iFace, iFaceX, iCardH, iParty, nPlayers, i;
    int       iOrderH, iTop;
    BOOL      fParchment = FALSE;
    Uint32    rgbaHead;
@@ -2831,6 +2785,15 @@ MM_RenderBattle(
    if (iBorder > 0)
    {
       iMargin = iBorder + iRef / 60;
+   }
+
+   //
+   // 副屏面板左右边框很宽，这里只留很小的横向内边距，把空间尽量让给内容
+   //
+   iMarginX = iRef / 32;
+   if (iMarginX < 4)
+   {
+      iMarginX = 4;
    }
 
    if (fParchment)
@@ -2901,7 +2864,7 @@ MM_RenderBattle(
    //
    // 顶部：行动顺序条（我方绿、敌方红、已经动过的灰、正在动的高亮）
    //
-   iOrderH = MM_DrawOrderBar(iMargin, iMargin, W - iMargin * 2, iScaleOrder, rgbaHead,
+   iOrderH = MM_DrawOrderBar(iMarginX, iMargin, W - iMarginX * 2, iScaleOrder, rgbaHead,
       rgbaBuffFill, rgbaBuffEdge, rgbaBuffText,
       rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText,
       rgbaDeadFill, rgbaDeadEdge, rgbaDeadText,
@@ -2914,6 +2877,11 @@ MM_RenderBattle(
    if (iFace > W / 5) iFace = W / 5;
    if (iFace < 16) iFace = 16;
 
+   //
+   // 头像列靠左放到横向边界上，右侧尽量多留给法术列表
+   //
+   iFaceX = iMarginX;
+
    pPal = VIDEO_GetPalette();
 
    for (iParty = 0; iParty < nPlayers; iParty++)
@@ -2921,11 +2889,11 @@ MM_RenderBattle(
       WORD wRole = gpGlobals->rgParty[iParty].wPlayerRole;
       BOOL fDead = (gpGlobals->g.PlayerRoles.rgwHP[wRole] == 0);
       int  y = iTop + iParty * iCardH;
-      int  tx = iMargin + iFace + iRef / 40;
-      int  iMaxX = W - iMargin;
+      int  tx = iFaceX + iFace + iRef / 80;
+      int  iMaxX = W - iMarginX;
       int  iBtnBottom;
       int  iScaleBtn, iPad, iBtnH, iBtnGapX, iBtnGapY, iBtnX, iBtnY;
-      int  iSpellMaxX, iArrowSize, iArrowX, iArrowY0, iArrowGap, iScaleArrow;
+      int  iSpellMaxX, iArrowW, iArrowH, iArrowX, iArrowY0, iArrowGap, iScaleArrow;
       int  nPages, iPage, iPageStart, iPageEnd;
       int  rgPageStart[MAX_PLAYER_MAGICS + 1];
       int  iScaleSt, iStX0, iStMaxX, iStXCur, iStYCur, iStBottom;
@@ -2961,14 +2929,14 @@ MM_RenderBattle(
 
             if (pHD != NULL)
             {
-               MM_DrawSurface(pHD, iMargin, y, iFace, iFace);
+               MM_DrawSurface(pHD, iFaceX, y, iFace, iFace);
             }
             else if (iW > 0 && iH > 0 && iW <= 512 && iH <= 512)
             {
                int iScale = iFace / ((iW > iH) ? iW : iH);
 
                if (iScale < 1) iScale = 1;
-               MM_DrawRLE((const BYTE *)pFace, iMargin + (iFace - iW * iScale) / 2,
+               MM_DrawRLE((const BYTE *)pFace, iFaceX + (iFace - iW * iScale) / 2,
                   y + (iFace - iH * iScale) / 2, iScale);
             }
          }
@@ -3034,14 +3002,16 @@ MM_RenderBattle(
 
       //
       // 法术多到一张卡放不下时分页，保持按钮大小不变；
-      // 翻页按钮做成法术列表区域最右边、垂直排列的上下箭头，右侧给箭头留出宽度。
+      // 翻页按钮做成两个垂直排列的上下箭头，紧贴最右边界，按钮做得比法术按钮窄，
+      // 只有需要翻页的卡片才在右侧留出箭头条宽度，其余卡片法术列表用满整个宽度。
       //
       fPager = (nSpell > 0 &&
          MM_BattleSpellPageEnd(rgSpell, nSpell, 0, tx, iMaxX, iBtnY, iBtnBottom,
             iScaleBtn, iBtnH, iBtnGapX, iBtnGapY) < nSpell);
 
       iSpellMaxX = iMaxX;
-      iArrowSize = 0;
+      iArrowW = 0;
+      iArrowH = 0;
       iArrowX = iMaxX;
       iArrowY0 = iBtnY;
       iArrowGap = iBtnGapY;
@@ -3050,30 +3020,35 @@ MM_RenderBattle(
       {
          int iAvailH = iBtnBottom - iBtnY;
 
-         iArrowSize = iBtnH;
-         if (iArrowSize * 2 + iArrowGap > iAvailH)
+         iArrowW = iRef / 26;
+         if (iArrowW < 18)
          {
-            iArrowSize = (iAvailH - iArrowGap) / 2;
+            iArrowW = 18;
          }
-         if (iArrowSize < 18)
+         iArrowH = iBtnH;
+         if (iArrowH * 2 + iArrowGap > iAvailH)
          {
-            iArrowSize = 18;
+            iArrowH = (iAvailH - iArrowGap) / 2;
          }
-         iArrowX = iMaxX - iArrowSize;
-         iSpellMaxX = iArrowX - iBtnGapX;
+         if (iArrowH < 18)
+         {
+            iArrowH = 18;
+         }
+         iArrowX = iMaxX - iArrowW;               // 右边缘贴住内容最右边界
+         iSpellMaxX = iArrowX - iBtnGapY;
          if (iSpellMaxX < tx + iBtnH)
          {
-            iSpellMaxX = tx + iBtnH;      // 至少能放下一个法术按钮
+            iSpellMaxX = tx + iBtnH;              // 至少能放下一个法术按钮
          }
-         iArrowY0 = iBtnY + (iAvailH - (iArrowSize * 2 + iArrowGap)) / 2;
-         iScaleArrow = iArrowSize / 18;
+         iArrowY0 = iBtnY + (iAvailH - (iArrowH * 2 + iArrowGap)) / 2;
+         iScaleArrow = iArrowW / 18;
          if (iScaleArrow < 1)
          {
             iScaleArrow = 1;
          }
-         if (iScaleArrow > 4)
+         if (iScaleArrow > 2)
          {
-            iScaleArrow = 4;
+            iScaleArrow = 2;
          }
       }
 
@@ -3165,7 +3140,7 @@ MM_RenderBattle(
          iBtnX += iBtnW + iBtnGapX;
       }
 
-      if (fPager && iArrowSize > 0)
+      if (fPager && iArrowW > 0 && iArrowH > 0)
       {
          LPCWSTR pszArrow[2];
          int     k, iGlyphH = 16 * iScaleArrow;
@@ -3179,7 +3154,7 @@ MM_RenderBattle(
          for (k = 0; k < 2; k++)
          {
             BOOL fOn2 = (k == 0) ? fPrevOn : fNextOn;
-            int  iArrowY = iArrowY0 + k * (iArrowSize + iArrowGap);
+            int  iArrowY = iArrowY0 + k * (iArrowH + iArrowGap);
             int  iGlyphW = MM_TextWidthW(pszArrow[k], iScaleArrow);
 
             if (fOn2)
@@ -3195,10 +3170,10 @@ MM_RenderBattle(
                rgbaTxt = rgbaBtnOffText;
             }
 
-            MM_FillRect(iArrowX, iArrowY, iArrowSize, iArrowSize, rgbaFill);
-            MM_FrameRect(iArrowX, iArrowY, iArrowSize, iArrowSize, (iScaleBtn > 2) ? 2 : 1, rgbaEdge);
-            MM_DrawTextW(pszArrow[k], iArrowX + (iArrowSize - iGlyphW) / 2,
-               iArrowY + (iArrowSize - iGlyphH) / 2, iScaleArrow, rgbaTxt, 0);
+            MM_FillRect(iArrowX, iArrowY, iArrowW, iArrowH, rgbaFill);
+            MM_FrameRect(iArrowX, iArrowY, iArrowW, iArrowH, (iScaleBtn > 2) ? 2 : 1, rgbaEdge);
+            MM_DrawTextW(pszArrow[k], iArrowX + (iArrowW - iGlyphW) / 2,
+               iArrowY + (iArrowH - iGlyphH) / 2, iScaleArrow, rgbaTxt, 0);
 
             if (fOn2 && s_nBattlePageBtn < MM_BATTLE_MAX_PAGE_BTN)
             {
@@ -3206,8 +3181,8 @@ MM_RenderBattle(
 
                pBtn->x = iArrowX;
                pBtn->y = iArrowY;
-               pBtn->w = iArrowSize;
-               pBtn->h = iArrowSize;
+               pBtn->w = iArrowW;
+               pBtn->h = iArrowH;
                pBtn->iParty = iParty;
                pBtn->iDelta = (k == 0) ? -1 : 1;
             }
@@ -3218,7 +3193,7 @@ MM_RenderBattle(
       // 角色状态（阵亡 / 增益减益 / 毒 / 防御）：画在头像下方的左栏里，
       // 不占用右侧的法术快捷键区域
       //
-      iStX0 = iMargin;
+      iStX0 = iFaceX;
       iStMaxX = tx - iScaleTag;
       iStBottom = y + iCardH - iScaleTag * 2;
       iStYCur = y + iFace + iScaleTag * 2;
