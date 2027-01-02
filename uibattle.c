@@ -850,6 +850,8 @@ PAL_BattleUIUpdate(
    }
 
    int              i, j, x, y;
+   int              iReqParty;
+   WORD             wReqMagic;
    WORD             wPlayerRole, w;
    static int       s_iFrame = 0;
 
@@ -1165,7 +1167,78 @@ PAL_BattleUIUpdate(
          switch (g_Battle.UI.MenuState)
          {
          case kBattleMenuMain:
-            if (g_InputState.dwKeyPress & kKeySearch)
+            if (MINIMAP_BattleTakeMagic(&iReqParty, &wReqMagic))
+            {
+               //
+               // 副屏上点了当前行动角色的法术快捷按钮：校验后自动选目标并发动（跟按住左键 / F 自动施法同一路）
+               //
+               BOOL fCast = FALSE;
+
+               if (iReqParty == (int)g_Battle.UI.wCurPlayerIndex &&
+                  wReqMagic != 0 && wReqMagic < MAX_OBJECTS &&
+                  gpGlobals->g.PlayerRoles.rgwHP[wPlayerRole] != 0 &&
+                  gpGlobals->rgPlayerStatus[wPlayerRole][kStatusSilence] == 0)
+               {
+                  w = gpGlobals->g.rgObject[wReqMagic].magic.wMagicNumber;
+
+                  if ((gpGlobals->g.rgObject[wReqMagic].magic.wFlags & kMagicFlagUsableInBattle) &&
+                     gpGlobals->g.lprgMagic[w].wCostMP <= gpGlobals->g.PlayerRoles.rgwMP[wPlayerRole])
+                  {
+                     for (i = 0; i < MAX_PLAYER_MAGICS; i++)
+                     {
+                        if (gpGlobals->g.PlayerRoles.rgwMagic[i][wPlayerRole] == wReqMagic)
+                        {
+                           fCast = TRUE;
+                           break;
+                        }
+                     }
+                  }
+               }
+
+               if (fCast)
+               {
+                  w = gpGlobals->g.rgObject[wReqMagic].magic.wFlags;
+                  g_Battle.UI.wActionType = kBattleActionMagic;
+                  g_Battle.UI.wObjectID = wReqMagic;
+
+                  if (w & kMagicFlagApplyToAll)
+                  {
+                     g_Battle.UI.iSelectedIndex = -1;
+                  }
+                  else if (w & kMagicFlagUsableToEnemy)
+                  {
+                     g_Battle.UI.iSelectedIndex = PAL_BattleSelectAutoTarget();
+                  }
+                  else
+                  {
+                     //
+                     // 单体辅助 / 治疗：自动挑体力比例最低的队友，自己兜底
+                     //
+                     int iBest = g_Battle.UI.wCurPlayerIndex;
+                     int iBestRatio = 0x7FFFFFFF;
+
+                     for (i = 0; i <= gpGlobals->wMaxPartyMemberIndex; i++)
+                     {
+                        WORD wR = gpGlobals->rgParty[i].wPlayerRole;
+                        WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wR];
+                        int  iRatio = (wMaxHP > 0)
+                           ? (int)((long long)gpGlobals->g.PlayerRoles.rgwHP[wR] * 1000 / wMaxHP)
+                           : 0;
+
+                        if (iRatio < iBestRatio)
+                        {
+                           iBestRatio = iRatio;
+                           iBest = i;
+                        }
+                     }
+
+                     g_Battle.UI.iSelectedIndex = iBest;
+                  }
+
+                  PAL_BattleCommitAction(FALSE);
+               }
+            }
+            else if (g_InputState.dwKeyPress & kKeySearch)
             {
                switch (g_Battle.UI.wSelectedAction)
                {

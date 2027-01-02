@@ -109,10 +109,24 @@ static WORD      s_wShopItem;
 static Uint64    s_qwShopNext;
 
 //
-// 战斗：副屏显示全队的 buff / debuff（见 MM_RenderBattle）
+// 战斗：副屏显示全队的 buff / debuff 和法术快捷按钮（见 MM_RenderBattle）
 //
 static BOOL      s_fBattleDrawn;
 static Uint64    s_qwBattleNext;
+
+#define MM_BATTLE_MAX_BTN 64
+typedef struct
+{
+   int   x, y, w, h;      // 副屏位图坐标
+   int   iParty;          // 队伍里的第几个人
+   WORD  wMagic;          // 法术对象 ID
+} MM_BATTLE_BTN;
+
+static MM_BATTLE_BTN s_rgBattleBtn[MM_BATTLE_MAX_BTN];
+static int           s_nBattleBtn;
+static BOOL          s_fMagicReq;
+static int           s_iMagicReqParty;
+static WORD          s_wMagicReq;
 
 //
 // 平台侧：副屏
@@ -600,6 +614,15 @@ MM_CollectPoints(
             s_nItem++;
          }
       }
+      else if (p->wSpriteNum == 10 || p->wSpriteNum == 389)
+      {
+         //
+         // 宝箱（MGO 第 10 / 389 号精灵，整张图里只有宝箱用这两张图）：
+         // 打开后触发脚本会被换成「一个空箱子」的提示脚本，不再给东西，
+         // 所以这里既不标宝物金点，也不算 NPC 蓝点
+         //
+         continue;
+      }
       else if (p->wSpriteNum > 0 && s_nNpc < MM_MAX_POINTS)
       {
          s_rgNpc[s_nNpc].x = (SHORT)p->x;
@@ -638,75 +661,6 @@ MM_FillRect(
          if (xx >= s_clipX0 && xx < s_clipX1)
          {
             g_mm.pOut[yy * g_mm.iOutW + xx] = rgba;
-         }
-      }
-   }
-}
-
-static VOID
-MM_FillRectGradV(
-   int            x,
-   int            y,
-   int            w,
-   int            h,
-   Uint32         rgbaTop,
-   Uint32         rgbaMid,
-   Uint32         rgbaBot
-)
-/*++
-  纵向三段渐变填充（体力 / 真气条）：上段亮色、到三成处转主色、底部压暗，和主屏战斗卡片条一致。
---*/
-{
-   int i, j;
-
-   if (w <= 0 || h <= 0)
-   {
-      return;
-   }
-
-   for (j = 0; j < h; j++)
-   {
-      int    yy = y + j;
-      int    iMid = (h - 1) * 3 / 10;
-      int    tt;
-      Uint32 cA, cB, rgba;
-
-      if (yy < s_clipY0 || yy >= s_clipY1)
-      {
-         continue;
-      }
-
-      if (j <= iMid)
-      {
-         cA = rgbaTop;
-         cB = rgbaMid;
-         tt = (iMid > 0) ? (j * 100 / iMid) : 100;
-      }
-      else
-      {
-         cA = rgbaMid;
-         cB = rgbaBot;
-         tt = (h - 1 - iMid > 0) ? ((j - iMid) * 100 / (h - 1 - iMid)) : 100;
-      }
-
-      if (tt < 0) tt = 0;
-      if (tt > 100) tt = 100;
-
-      {
-         int r = (int)((cA >> 16) & 0xFF) + (((int)((cB >> 16) & 0xFF) - (int)((cA >> 16) & 0xFF)) * tt) / 100;
-         int g = (int)((cA >> 8) & 0xFF) + (((int)((cB >> 8) & 0xFF) - (int)((cA >> 8) & 0xFF)) * tt) / 100;
-         int b = (int)(cA & 0xFF) + (((int)(cB & 0xFF) - (int)(cA & 0xFF)) * tt) / 100;
-
-         rgba = MM_COLOR(r, g, b);
-
-         for (i = 0; i < w; i++)
-         {
-            int xx = x + i;
-
-            if (xx >= s_clipX0 && xx < s_clipX1)
-            {
-               g_mm.pOut[yy * g_mm.iOutW + xx] = rgba;
-            }
          }
       }
    }
@@ -2372,17 +2326,21 @@ MM_RenderBattle(
    const int W = g_mm.iOutW, H = g_mm.iOutH;
    int       iRef = (W < H) ? W : H;
    int       iMargin = iRef / 20, iBorder = 0;
-   int       iScaleName, iScaleTag, iScaleOrder, iTagH, iLineH, iFace, iCardH, iParty, nPlayers, i;
+   int       iScaleTag, iScaleOrder, iTagH, iLineH, iFace, iCardH, iParty, nPlayers, i;
    int       iOrderH, iTop;
    BOOL      fParchment = FALSE;
-   Uint32    rgbaText, rgbaTextShadow, rgbaHead, rgbaDim;
+   Uint32    rgbaTextShadow, rgbaHead, rgbaDim;
    Uint32    rgbaBuffFill, rgbaBuffEdge, rgbaBuffText;
    Uint32    rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText;
    Uint32    rgbaGuardFill, rgbaGuardEdge, rgbaGuardText;
    Uint32    rgbaDeadFill, rgbaDeadEdge, rgbaDeadText;
-   Uint32    rgbaSlotFill, rgbaSlotEdge, rgbaHpLow;
+   Uint32    rgbaBtnFillHot, rgbaBtnEdgeHot, rgbaBtnTextHot;
+   Uint32    rgbaBtnFill, rgbaBtnEdge, rgbaBtnText;
+   Uint32    rgbaBtnOffFill, rgbaBtnOffEdge, rgbaBtnOffText;
    Uint32    rgbaPaper;
    SDL_Color *pPal;
+
+   s_nBattleBtn = 0;
 
    if (iMargin < 4)
    {
@@ -2437,7 +2395,6 @@ MM_RenderBattle(
    if (fParchment)
    {
       rgbaPaper = MM_COLOR(0xF6, 0xCE, 0x91);
-      rgbaText = MM_COLOR(0x2A, 0x20, 0x17);
       rgbaTextShadow = 0;
       rgbaHead = MM_COLOR(0x78, 0x50, 0x28);
       rgbaDim = MM_COLOR(0x82, 0x78, 0x69);
@@ -2453,14 +2410,19 @@ MM_RenderBattle(
       rgbaDeadFill = MM_COLOR(0xD8, 0xD0, 0xC4);
       rgbaDeadEdge = MM_COLOR(0x7A, 0x70, 0x64);
       rgbaDeadText = MM_COLOR(0x4A, 0x44, 0x3C);
-      rgbaSlotFill = MM_COLOR(0x2C, 0x1C, 0x12);      // 主屏 bar_groove 深棕槽
-      rgbaSlotEdge = MM_COLOR(0x7D, 0x53, 0x28);      // 主屏条槽铜边
-      rgbaHpLow = MM_COLOR(0xC8, 0x28, 0x1A);         // 体力告急数值（对应主屏 C_LOW）
+      rgbaBtnFillHot = MM_COLOR(0xF0, 0xCC, 0x84);    // 当前行动角色可用的法术：亮琥珀
+      rgbaBtnEdgeHot = MM_COLOR(0x9A, 0x3E, 0x0E);
+      rgbaBtnTextHot = MM_COLOR(0x2A, 0x12, 0x04);
+      rgbaBtnFill = MM_COLOR(0xE8, 0xDC, 0xC4);       // 别人回合可用的法术：淡底
+      rgbaBtnEdge = MM_COLOR(0xAC, 0x92, 0x6A);
+      rgbaBtnText = MM_COLOR(0x62, 0x4C, 0x34);
+      rgbaBtnOffFill = MM_COLOR(0xDA, 0xD2, 0xC6);    // 真气不够 / 沉默 / 阵亡
+      rgbaBtnOffEdge = MM_COLOR(0x9A, 0x90, 0x82);
+      rgbaBtnOffText = MM_COLOR(0x8A, 0x80, 0x70);
    }
    else
    {
       rgbaPaper = MM_COLOR(0x18, 0x14, 0x10);
-      rgbaText = MM_COLOR(0xE8, 0xD8, 0xB0);
       rgbaTextShadow = MM_COLOR(0x20, 0x18, 0x0C);
       rgbaHead = MM_COLOR(0xC8, 0xA8, 0x6A);
       rgbaDim = MM_COLOR(0x8A, 0x80, 0x6C);
@@ -2476,14 +2438,16 @@ MM_RenderBattle(
       rgbaDeadFill = MM_COLOR(0x28, 0x26, 0x22);
       rgbaDeadEdge = MM_COLOR(0x6A, 0x64, 0x5A);
       rgbaDeadText = MM_COLOR(0xB0, 0xA8, 0x98);
-      rgbaSlotFill = MM_COLOR(0x2C, 0x1C, 0x12);
-      rgbaSlotEdge = MM_COLOR(0x7D, 0x53, 0x28);
-      rgbaHpLow = MM_COLOR(0xFF, 0x8C, 0x78);
+      rgbaBtnFillHot = MM_COLOR(0x5A, 0x3E, 0x1A);
+      rgbaBtnEdgeHot = MM_COLOR(0xF0, 0xC0, 0x40);
+      rgbaBtnTextHot = MM_COLOR(0xFF, 0xF0, 0xC8);
+      rgbaBtnFill = MM_COLOR(0x2C, 0x24, 0x18);
+      rgbaBtnEdge = MM_COLOR(0x7A, 0x62, 0x3C);
+      rgbaBtnText = MM_COLOR(0xC8, 0xB0, 0x88);
+      rgbaBtnOffFill = MM_COLOR(0x26, 0x24, 0x20);
+      rgbaBtnOffEdge = MM_COLOR(0x5A, 0x54, 0x4A);
+      rgbaBtnOffText = MM_COLOR(0x8A, 0x80, 0x6C);
    }
-
-   iScaleName = iRef / 230;
-   if (iScaleName < 1) iScaleName = 1;
-   if (iScaleName > 6) iScaleName = 6;
 
    iScaleTag = iRef / 300;
    if (iScaleTag < 1) iScaleTag = 1;
@@ -2527,31 +2491,16 @@ MM_RenderBattle(
       int  iMaxX = W - iMargin;
       int  iTagX = tx, iTagY, iTagBottom;
       int  nTags = 0;
-      int  iScaleBar = iScaleTag;
-      int  iBarRowH, iBarH, iNameW, iBarStart, iGap, iValW, iBarW, iBarX, k;
-      WORD wHP = gpGlobals->g.PlayerRoles.rgwHP[wRole];
-      WORD wMaxHP = gpGlobals->g.PlayerRoles.rgwMaxHP[wRole];
-      WORD wMP = gpGlobals->g.PlayerRoles.rgwMP[wRole];
-      WORD wMaxMP = gpGlobals->g.PlayerRoles.rgwMaxMP[wRole];
-      BOOL fLow = (wMaxHP > 0 && wHP * 4 < wMaxHP);
-
-      //
-      // 小卡片放不下时先把体力 / 真气条缩小一档，给下面的状态标签留一行
-      //
-      while (iScaleBar > 1 && 2 * (17 * iScaleBar) + 16 * iScaleTag + iScaleTag * 6 > iCardH - iScaleTag * 4)
-      {
-         iScaleBar--;
-      }
-      iBarRowH = 17 * iScaleBar;
-      iBarH = 14 * iScaleBar;
-      iTagY = y + SDL_max(16 * iScaleName + iScaleName * 4, 2 * iBarRowH) + iScaleTag;
-      iTagBottom = y + iCardH - iScaleTag * 2;
-      iNameW = MM_TextWidthW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[wRole]), iScaleName);
-      iBarStart = tx + iNameW + iRef / 50;
-      iGap = iScaleBar * 2;
-      iValW = MM_TextWidth("8888/8888", iScaleBar);
-      iBarX = iBarStart;
-      iBarW = iMaxX - iValW - iGap - iBarX;
+      int  iScaleBtn, iPad, iBtnH, iBtnGapX, iBtnGapY, iBtnX, iBtnY;
+      BOOL fAnyBtn = FALSE;
+      BOOL fSilence = (gpGlobals->rgPlayerStatus[wRole][kStatusSilence] != 0);
+      BOOL fMyTurn = (g_Battle.UI.state == kBattleUISelectMove &&
+         g_Battle.UI.MenuState == kBattleMenuMain &&
+         !gpGlobals->fAutoBattle &&
+         (int)g_Battle.UI.wCurPlayerIndex == iParty);
+      WORD rgwSpell[MAX_PLAYER_MAGICS];
+      BOOL rgfSpellOn[MAX_PLAYER_MAGICS];
+      int  nSpell = 0, s, j;
 
       //
       // 头像：跟主屏状态卡同一张（界面精灵里的头像帧），美术包里有高清图就用高清图
@@ -2590,64 +2539,131 @@ MM_RenderBattle(
       }
 
       //
-      // 名字
+      // 法术快捷按钮：每个角色会用的战斗中仙术各一个按钮（按法术对象 ID 排，跟主屏仙术列表一致）。
+      // 不显示角色名字，整块右侧都给按钮；字比原来放大两倍。
+      // 当前行动角色的可用按钮亮琥珀色、可点；别人回合的淡底不可点；真气不够 / 沉默 / 阵亡的灰掉。
       //
-      MM_DrawTextW(PAL_GetWord(gpGlobals->g.PlayerRoles.rgwName[wRole]), tx, y, iScaleName,
-         fDead ? rgbaDim : rgbaText, rgbaTextShadow);
-
-      //
-      // 体力 / 真气条：名字右侧（不写字样，红 / 青颜色区分），带当前 / 最大数值
-      //
-      for (k = 0; k < 2; k++)
+      for (s = 0; s < MAX_PLAYER_MAGICS; s++)
       {
-         WORD  wCur = (k == 0) ? wHP : wMP;
-         WORD  wMax = (k == 0) ? wMaxHP : wMaxMP;
-         int   iRowY = y + k * iBarRowH;
-         int   iTrackY = iRowY + (16 * iScaleBar - iBarH) / 2;
-         int   iThick = (iScaleBar > 2) ? 2 : 1;
-         char  szVal[24];
-         Uint32 rgbaVal = fDead ? rgbaDim : ((k == 0 && fLow) ? rgbaHpLow : rgbaText);
+         WORD wMagic = gpGlobals->g.PlayerRoles.rgwMagic[s][wRole];
+         WORD wCost;
+         BOOL fOn;
 
-         if (iBarW > 0)
+         if (wMagic == 0 || wMagic >= MAX_OBJECTS)
          {
-            int iFill = (wMax > 0) ? (int)((long long)(iBarW - iThick * 2) * wCur / wMax) : 0;
-
-            if (iFill > iBarW - iThick * 2)
-            {
-               iFill = iBarW - iThick * 2;
-            }
-
-            MM_FillRect(iBarX, iTrackY, iBarW, iBarH, rgbaSlotFill);
-            MM_FillRect(iBarX, iTrackY, iBarW, iThick, MM_COLOR(0xDE, 0xBA, 0x78));      // 槽口亮铜边
-            MM_FrameRect(iBarX, iTrackY, iBarW, iBarH, iThick, rgbaSlotEdge);
-
-            if (iFill > 0)
-            {
-               if (fDead)
-               {
-                  MM_FillRect(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2, rgbaDim);
-               }
-               else if (k == 0)
-               {
-                  //
-                  // 体力条：跟主屏 ui/bar_hp.png 同色——上亮鲑红、中朱红、底暗红
-                  //
-                  MM_FillRectGradV(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2,
-                     MM_COLOR(0xFC, 0xA6, 0x82), MM_COLOR(0xE1, 0x44, 0x2A), MM_COLOR(0x7C, 0x15, 0x0C));
-               }
-               else
-               {
-                  //
-                  // 真气条：跟主屏 ui/bar_mp.png 同色——上浅青、中青碧、底深青
-                  //
-                  MM_FillRectGradV(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2,
-                     MM_COLOR(0xB0, 0xD9, 0xCA), MM_COLOR(0x41, 0x8F, 0x90), MM_COLOR(0x14, 0x49, 0x59));
-               }
-            }
+            continue;
+         }
+         if (!(gpGlobals->g.rgObject[wMagic].magic.wFlags & kMagicFlagUsableInBattle))
+         {
+            continue;
          }
 
-         snprintf(szVal, sizeof(szVal), "%u/%u", (unsigned)wCur, (unsigned)wMax);
-         MM_DrawText(iMaxX - MM_TextWidth(szVal, iScaleBar), iRowY, iScaleBar, szVal, rgbaVal, rgbaTextShadow);
+         for (j = 0; j < nSpell; j++)
+         {
+            if (rgwSpell[j] == wMagic)
+            {
+               break;
+            }
+         }
+         if (j < nSpell)
+         {
+            continue;      // 重复的只画一次
+         }
+
+         wCost = gpGlobals->g.lprgMagic[gpGlobals->g.rgObject[wMagic].magic.wMagicNumber].wCostMP;
+         fOn = !fDead && !fSilence && wCost <= gpGlobals->g.PlayerRoles.rgwMP[wRole];
+
+         for (j = nSpell; j > 0 && rgwSpell[j - 1] > wMagic; j--)
+         {
+            rgwSpell[j] = rgwSpell[j - 1];
+            rgfSpellOn[j] = rgfSpellOn[j - 1];
+         }
+         rgwSpell[j] = wMagic;
+         rgfSpellOn[j] = fOn;
+         nSpell++;
+      }
+
+      iScaleBtn = iScaleTag;
+      if (iScaleBtn >= 3)
+      {
+         iScaleBtn--;
+      }
+      iScaleBtn *= 2;         // 原来的基础上放大两倍（1080 宽副屏：2 → 4）
+      if (iScaleBtn > 6)
+      {
+         iScaleBtn = 6;
+      }
+      iPad = iScaleBtn;
+      iBtnH = 16 * iScaleBtn + iPad * 2;
+      iBtnGapX = iScaleBtn * 2;
+      iBtnGapY = iScaleBtn;
+      iBtnX = tx;
+      iBtnY = y;
+      iTagBottom = y + iCardH - iScaleTag * 2;
+
+      for (s = 0; s < nSpell; s++)
+      {
+         LPCWSTR pszSpell = PAL_GetWord(rgwSpell[s]);
+         int     iBtnW = MM_TextWidthW(pszSpell, iScaleBtn) + iPad * 2;
+         BOOL    fOn = rgfSpellOn[s];
+         Uint32  rgbaFill, rgbaEdge, rgbaTxt;
+
+         if (iBtnX + iBtnW > iMaxX && iBtnX > tx)
+         {
+            iBtnX = tx;
+            iBtnY += iBtnH + iBtnGapY;
+         }
+         if (iBtnY + iBtnH > iTagBottom)
+         {
+            break;      // 这张卡放不下了
+         }
+
+         if (!fOn)
+         {
+            rgbaFill = rgbaBtnOffFill;
+            rgbaEdge = rgbaBtnOffEdge;
+            rgbaTxt = rgbaBtnOffText;
+         }
+         else if (fMyTurn)
+         {
+            rgbaFill = rgbaBtnFillHot;
+            rgbaEdge = rgbaBtnEdgeHot;
+            rgbaTxt = rgbaBtnTextHot;
+         }
+         else
+         {
+            rgbaFill = rgbaBtnFill;
+            rgbaEdge = rgbaBtnEdge;
+            rgbaTxt = rgbaBtnText;
+         }
+
+         MM_FillRect(iBtnX, iBtnY, iBtnW, iBtnH, rgbaFill);
+         MM_FrameRect(iBtnX, iBtnY, iBtnW, iBtnH, (iScaleBtn > 2) ? 2 : 1, rgbaEdge);
+         MM_DrawTextW(pszSpell, iBtnX + iPad, iBtnY + iPad, iScaleBtn, rgbaTxt, 0);
+
+         if (fOn && fMyTurn && s_nBattleBtn < MM_BATTLE_MAX_BTN)
+         {
+            MM_BATTLE_BTN *pBtn = &s_rgBattleBtn[s_nBattleBtn++];
+
+            pBtn->x = iBtnX;
+            pBtn->y = iBtnY;
+            pBtn->w = iBtnW;
+            pBtn->h = iBtnH;
+            pBtn->iParty = iParty;
+            pBtn->wMagic = rgwSpell[s];
+         }
+
+         fAnyBtn = TRUE;
+         iBtnX += iBtnW + iBtnGapX;
+      }
+
+      if (fAnyBtn)
+      {
+         iTagY = iBtnY + iBtnH + iScaleTag;
+      }
+      else
+      {
+         iTagY = y;
       }
 
       //
@@ -3283,6 +3299,93 @@ MINIMAP_ScriptMove(
    MM_Update();
 }
 
+//
+// 战斗副屏：点法术快捷按钮 → 记下请求，等下一帧由 uibattle.c 的选指令阶段执行
+//
+static VOID
+MM_BattleTap(
+   int            x,
+   int            y
+)
+{
+   int i;
+
+   if (!s_fBattleDrawn || s_fMagicReq)
+   {
+      return;
+   }
+
+   if (gpGlobals == NULL || !gpGlobals->fInBattle)
+   {
+      return;
+   }
+
+   if (g_Battle.UI.state != kBattleUISelectMove ||
+      g_Battle.UI.MenuState != kBattleMenuMain ||
+      gpGlobals->fAutoBattle)
+   {
+      return;
+   }
+
+   for (i = 0; i < s_nBattleBtn; i++)
+   {
+      const MM_BATTLE_BTN *pBtn = &s_rgBattleBtn[i];
+      WORD wRole;
+      WORD wCost;
+
+      if (x < pBtn->x || x >= pBtn->x + pBtn->w ||
+         y < pBtn->y || y >= pBtn->y + pBtn->h)
+      {
+         continue;
+      }
+
+      if ((int)g_Battle.UI.wCurPlayerIndex != pBtn->iParty)
+      {
+         return;
+      }
+
+      wRole = gpGlobals->rgParty[pBtn->iParty].wPlayerRole;
+      wCost = gpGlobals->g.lprgMagic[gpGlobals->g.rgObject[pBtn->wMagic].magic.wMagicNumber].wCostMP;
+
+      if (gpGlobals->g.PlayerRoles.rgwHP[wRole] == 0 ||
+         gpGlobals->rgPlayerStatus[wRole][kStatusSilence] != 0 ||
+         wCost > gpGlobals->g.PlayerRoles.rgwMP[wRole])
+      {
+         return;
+      }
+
+      s_fMagicReq = TRUE;
+      s_iMagicReqParty = pBtn->iParty;
+      s_wMagicReq = pBtn->wMagic;
+      return;
+   }
+}
+
+BOOL
+MINIMAP_BattleTakeMagic(
+   int           *piParty,
+   WORD          *pwMagic
+)
+{
+   if (!s_fMagicReq)
+   {
+      return FALSE;
+   }
+
+   s_fMagicReq = FALSE;
+
+   if (piParty != NULL)
+   {
+      *piParty = s_iMagicReqParty;
+   }
+   if (pwMagic != NULL)
+   {
+      *pwMagic = s_wMagicReq;
+   }
+
+   return TRUE;
+}
+
 VOID
 MINIMAP_Tick(
    VOID
@@ -3324,16 +3427,18 @@ MINIMAP_Tick(
    }
 
    //
-   // 战斗：副屏显示全队当前的 buff / debuff（状态、毒、防御、阵亡），不显示体力 / 真气
+   // 战斗：副屏显示全队的状态（状态、毒、防御、阵亡）和每个人的法术快捷按钮
    //
    if (gpGlobals != NULL && gpGlobals->fInBattle)
    {
       Uint64 qwNow = SDL_GetTicks();
       int    rgXY[16];
+      int    nTap, t;
 
-      while (MM_PlatPollTaps(rgXY, 8) > 0)
+      nTap = MM_PlatPollTaps(rgXY, 8);
+      for (t = 0; t < nTap; t++)
       {
-         // 战斗页不响应点按，攒着的丢掉
+         MM_BattleTap(rgXY[t * 2], rgXY[t * 2 + 1]);
       }
 
       if (!s_fBattleDrawn || qwNow >= s_qwBattleNext)
@@ -3350,6 +3455,8 @@ MINIMAP_Tick(
    }
 
    s_fBattleDrawn = FALSE;
+   s_fMagicReq = FALSE;
+   s_nBattleBtn = 0;
 
    if (s_fShown && SDL_GetTicks() - s_qwLastWalk <= MM_WALK_TIMEOUT_MS)
    {

@@ -85,6 +85,16 @@ MINIMAP_Tap(
 );
 
 //
+// 战斗副屏的法术快捷按钮：副屏上点了当前行动角色的某个法术时先记下来，
+// 由 uibattle.c 的选指令阶段取走并发动。取走即清空；返回 TRUE 表示有请求。
+//
+BOOL
+MINIMAP_BattleTakeMagic(
+   int            *piParty,
+   WORD           *pwMagic
+);
+
+//
 // 小地图快捷键。返回 TRUE 表示这个键被小地图吃掉了。
 //
 BOOL
