@@ -4224,6 +4224,33 @@ MINIMAP_Key(
 }
 
 BOOL
+MINIMAP_Zoom(
+   int            iDelta
+)
+{
+   int iOld;
+
+   MM_EnsureInit();
+
+   if (!g_mm.fOpen || !s_fShown || iDelta == 0)
+   {
+      return FALSE;
+   }
+
+   iOld = g_mm.iZoom;
+   g_mm.iZoom = SDL_clamp(g_mm.iZoom + iDelta, 0, MM_ZOOM_COUNT - 1);
+
+   if (g_mm.iZoom == iOld)
+   {
+      return FALSE;
+   }
+
+   MM_SaveSettings();
+   g_mm.qwNextRender = 0;
+   return TRUE;
+}
+
+BOOL
 MINIMAP_Active(
    VOID
 )

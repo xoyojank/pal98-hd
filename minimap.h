@@ -103,6 +103,15 @@ MINIMAP_Key(
 );
 
 //
+// 右摇杆缩放：iDelta > 0 放大一档（上推），iDelta < 0 缩小一档（下推）。
+// 小地图当前没显示（菜单、战斗等）时不动设置，返回 FALSE。
+//
+BOOL
+MINIMAP_Zoom(
+   int             iDelta
+);
+
+//
 // 副屏开着（有小地图可看）时为 TRUE。
 //
 BOOL

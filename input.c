@@ -874,6 +874,50 @@ PAL_MouseEventFilter(
 #endif
 }
 
+#if PAL_HAS_JOYSTICKS
+static int s_iZoomStickDir = 0;      // 右摇杆当前方向：0 中间、+1 上（放大）、-1 下（缩小）
+
+//
+// 右摇杆上下推：上 = 小地图放大一档，下 = 缩小一档。
+// 一格一格来：推过阈值触发一次，回到中间（带点回滞）才能再触发，免得推住连跳几档。
+//
+static VOID
+PAL_ZoomStickMove(
+   int            iValue
+)
+{
+   const int iTrigger = 18000;      // 推过 ~55% 算推下
+   const int iRelease = 9000;       // 回到 ~27% 以内算松开
+   int       iDir = 0;
+
+   if (iValue <= -iTrigger)
+   {
+      iDir = 1;                     // 上：放大（视野变窄，档位 +1）
+   }
+   else if (iValue >= iTrigger)
+   {
+      iDir = -1;                    // 下：缩小（视野变宽，档位 -1）
+   }
+   else if (s_iZoomStickDir > 0 && iValue < -iRelease)
+   {
+      iDir = s_iZoomStickDir;       // 还在回滞区里面，保持原来的方向
+   }
+   else if (s_iZoomStickDir < 0 && iValue > iRelease)
+   {
+      iDir = s_iZoomStickDir;
+   }
+
+   if (iDir != s_iZoomStickDir)
+   {
+      if (iDir != 0)
+      {
+         MINIMAP_Zoom(iDir);
+      }
+      s_iZoomStickDir = iDir;
+   }
+}
+#endif
+
 static VOID
 PAL_JoystickEventFilter(
    const SDL_Event       *lpEvent
@@ -922,6 +966,22 @@ PAL_JoystickEventFilter(
          //
          g_InputState.axisY = lpEvent->jaxis.value;
          break;
+
+#if SDL_VERSION_ATLEAST(3,0,0)
+      case 2:
+      case 3:
+         //
+         // 右摇杆（X / Y）：有 gamepad 事件时由 PAL_GamepadEventFilter 统一处理，避免重复触发
+         //
+         if (g_pGamepad == NULL || !SDL_IsGamepad(lpEvent->jaxis.which))
+         {
+            if (lpEvent->jaxis.axis == 3)
+            {
+               PAL_ZoomStickMove(lpEvent->jaxis.value);
+            }
+         }
+         break;
+#endif
       }
       break;
 
@@ -1041,6 +1101,10 @@ PAL_GamepadEventFilter(
 
          if (fDown && !fR2) g_InputState.dwKeyPress |= kKeyPgDn;
          fR2 = fDown;
+      }
+      else if (lpEvent->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY)
+      {
+         PAL_ZoomStickMove(lpEvent->gaxis.value);
       }
       break;
    }
