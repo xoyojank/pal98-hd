@@ -641,6 +641,75 @@ MM_FillRect(
 }
 
 static VOID
+MM_FillRectGradV(
+   int            x,
+   int            y,
+   int            w,
+   int            h,
+   Uint32         rgbaTop,
+   Uint32         rgbaMid,
+   Uint32         rgbaBot
+)
+/*++
+  纵向三段渐变填充（体力 / 真气条）：上段亮色、到三成处转主色、底部压暗，和主屏战斗卡片条一致。
+--*/
+{
+   int i, j;
+
+   if (w <= 0 || h <= 0)
+   {
+      return;
+   }
+
+   for (j = 0; j < h; j++)
+   {
+      int    yy = y + j;
+      int    iMid = (h - 1) * 3 / 10;
+      int    tt;
+      Uint32 cA, cB, rgba;
+
+      if (yy < s_clipY0 || yy >= s_clipY1)
+      {
+         continue;
+      }
+
+      if (j <= iMid)
+      {
+         cA = rgbaTop;
+         cB = rgbaMid;
+         tt = (iMid > 0) ? (j * 100 / iMid) : 100;
+      }
+      else
+      {
+         cA = rgbaMid;
+         cB = rgbaBot;
+         tt = (h - 1 - iMid > 0) ? ((j - iMid) * 100 / (h - 1 - iMid)) : 100;
+      }
+
+      if (tt < 0) tt = 0;
+      if (tt > 100) tt = 100;
+
+      {
+         int r = (int)((cA >> 16) & 0xFF) + (((int)((cB >> 16) & 0xFF) - (int)((cA >> 16) & 0xFF)) * tt) / 100;
+         int g = (int)((cA >> 8) & 0xFF) + (((int)((cB >> 8) & 0xFF) - (int)((cA >> 8) & 0xFF)) * tt) / 100;
+         int b = (int)(cA & 0xFF) + (((int)(cB & 0xFF) - (int)(cA & 0xFF)) * tt) / 100;
+
+         rgba = MM_COLOR(r, g, b);
+
+         for (i = 0; i < w; i++)
+         {
+            int xx = x + i;
+
+            if (xx >= s_clipX0 && xx < s_clipX1)
+            {
+               g_mm.pOut[yy * g_mm.iOutW + xx] = rgba;
+            }
+         }
+      }
+   }
+}
+
+static VOID
 MM_FrameRect(
    int            x,
    int            y,
@@ -2308,7 +2377,7 @@ MM_RenderBattle(
    Uint32    rgbaDebuffFill, rgbaDebuffEdge, rgbaDebuffText;
    Uint32    rgbaGuardFill, rgbaGuardEdge, rgbaGuardText;
    Uint32    rgbaDeadFill, rgbaDeadEdge, rgbaDeadText;
-   Uint32    rgbaSlotFill, rgbaSlotEdge, rgbaHpFill, rgbaHpLow, rgbaMpFill;
+   Uint32    rgbaSlotFill, rgbaSlotEdge, rgbaHpLow;
    Uint32    rgbaPaper;
    SDL_Color *pPal;
 
@@ -2381,11 +2450,9 @@ MM_RenderBattle(
       rgbaDeadFill = MM_COLOR(0xD8, 0xD0, 0xC4);
       rgbaDeadEdge = MM_COLOR(0x7A, 0x70, 0x64);
       rgbaDeadText = MM_COLOR(0x4A, 0x44, 0x3C);
-      rgbaSlotFill = MM_COLOR(0xD8, 0xC0, 0x98);
-      rgbaSlotEdge = MM_COLOR(0x7A, 0x5E, 0x3A);
-      rgbaHpFill = MM_COLOR(0x4E, 0xA8, 0x3E);
-      rgbaHpLow = MM_COLOR(0xC8, 0x3A, 0x28);
-      rgbaMpFill = MM_COLOR(0x3A, 0x78, 0xC0);
+      rgbaSlotFill = MM_COLOR(0x2C, 0x1C, 0x12);      // 主屏 bar_groove 深棕槽
+      rgbaSlotEdge = MM_COLOR(0x7D, 0x53, 0x28);      // 主屏条槽铜边
+      rgbaHpLow = MM_COLOR(0xC8, 0x28, 0x1A);         // 体力告急数值（对应主屏 C_LOW）
    }
    else
    {
@@ -2406,11 +2473,9 @@ MM_RenderBattle(
       rgbaDeadFill = MM_COLOR(0x28, 0x26, 0x22);
       rgbaDeadEdge = MM_COLOR(0x6A, 0x64, 0x5A);
       rgbaDeadText = MM_COLOR(0xB0, 0xA8, 0x98);
-      rgbaSlotFill = MM_COLOR(0x24, 0x1E, 0x16);
-      rgbaSlotEdge = MM_COLOR(0x6A, 0x58, 0x3E);
-      rgbaHpFill = MM_COLOR(0x58, 0xC8, 0x60);
-      rgbaHpLow = MM_COLOR(0xE0, 0x50, 0x3C);
-      rgbaMpFill = MM_COLOR(0x50, 0xA0, 0xE8);
+      rgbaSlotFill = MM_COLOR(0x2C, 0x1C, 0x12);
+      rgbaSlotEdge = MM_COLOR(0x7D, 0x53, 0x28);
+      rgbaHpLow = MM_COLOR(0xFF, 0x8C, 0x78);
    }
 
    iScaleName = iRef / 230;
@@ -2557,8 +2622,7 @@ MM_RenderBattle(
 
          if (iBarW > 0)
          {
-            Uint32 rgbaFill = (k == 0) ? (fLow ? rgbaHpLow : rgbaHpFill) : rgbaMpFill;
-            int    iFill = (wMax > 0) ? (int)((long long)(iBarW - iThick * 2) * wCur / wMax) : 0;
+            int iFill = (wMax > 0) ? (int)((long long)(iBarW - iThick * 2) * wCur / wMax) : 0;
 
             if (iFill > iBarW - iThick * 2)
             {
@@ -2566,12 +2630,31 @@ MM_RenderBattle(
             }
 
             MM_FillRect(iBarX, iTrackY, iBarW, iBarH, rgbaSlotFill);
+            MM_FillRect(iBarX, iTrackY, iBarW, iThick, MM_COLOR(0xDE, 0xBA, 0x78));      // 槽口亮铜边
             MM_FrameRect(iBarX, iTrackY, iBarW, iBarH, iThick, rgbaSlotEdge);
 
             if (iFill > 0)
             {
-               MM_FillRect(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2,
-                  fDead ? rgbaDim : rgbaFill);
+               if (fDead)
+               {
+                  MM_FillRect(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2, rgbaDim);
+               }
+               else if (k == 0)
+               {
+                  //
+                  // 体力条：跟主屏 ui/bar_hp.png 同色——上亮鲑红、中朱红、底暗红
+                  //
+                  MM_FillRectGradV(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2,
+                     MM_COLOR(0xFC, 0xA6, 0x82), MM_COLOR(0xE1, 0x44, 0x2A), MM_COLOR(0x7C, 0x15, 0x0C));
+               }
+               else
+               {
+                  //
+                  // 真气条：跟主屏 ui/bar_mp.png 同色——上浅青、中青碧、底深青
+                  //
+                  MM_FillRectGradV(iBarX + iThick, iTrackY + iThick, iFill, iBarH - iThick * 2,
+                     MM_COLOR(0xB0, 0xD9, 0xCA), MM_COLOR(0x41, 0x8F, 0x90), MM_COLOR(0x14, 0x49, 0x59));
+               }
             }
          }
 
